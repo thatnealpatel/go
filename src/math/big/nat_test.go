@@ -242,6 +242,16 @@ func TestNatMul(t *testing.T) {
 		}
 	})
 
+	t.Run("Toom3", func(t *testing.T) {
+		setDuringTest(t, &toomThreshold, 3)
+		setDuringTest(t, &karatsubaThreshold, 2)
+		for _, a := range prodNN {
+			testFunSNN(t, "mul", nat.mul, a)
+			a.x, a.y = a.y, a.x
+			testFunSNN(t, "mul", nat.mul, a)
+		}
+	})
+
 	t.Run("Mul", func(t *testing.T) {
 		for _, a := range prodNN {
 			testFunSNN(t, "mul", nat.mul, a)
@@ -278,6 +288,16 @@ func TestNatSqr(t *testing.T) {
 		}
 	})
 	t.Run("Karatsuba", func(t *testing.T) {
+		setDuringTest(t, &basicSqrThreshold, 2)
+		setDuringTest(t, &karatsubaSqrThreshold, 2)
+		for _, a := range prodNN {
+			testSqr(t, a.x)
+			testSqr(t, a.y)
+			testSqr(t, a.z)
+		}
+	})
+	t.Run("Toom3", func(t *testing.T) {
+		setDuringTest(t, &toomThreshold, 3)
 		setDuringTest(t, &basicSqrThreshold, 2)
 		setDuringTest(t, &karatsubaSqrThreshold, 2)
 		for _, a := range prodNN {
@@ -398,6 +418,36 @@ func BenchmarkNatMul(b *testing.B) {
 		}
 		b.Run(fmt.Sprintf("%d", n), func(b *testing.B) {
 			benchmarkNatMul(b, n)
+		})
+	}
+}
+
+func BenchmarkToom3Crossover(b *testing.B) {
+	sizes := []int{100, 200, 300, 400, 500, 750, 1000, 1500, 2000, 2500, 3000}
+	for _, n := range sizes {
+		x := rndNat(n)
+		y := rndNat(n)
+
+		b.Run(fmt.Sprintf("Karatsuba/%d", n), func(b *testing.B) {
+			old := toomThreshold
+			toomThreshold = 1e9
+			defer func() { toomThreshold = old }()
+			var z nat
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				z.mul(nil, x, y)
+			}
+		})
+
+		b.Run(fmt.Sprintf("Toom3/%d", n), func(b *testing.B) {
+			old := toomThreshold
+			toomThreshold = n
+			defer func() { toomThreshold = old }()
+			var z nat
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				z.mul(nil, x, y)
+			}
 		})
 	}
 }

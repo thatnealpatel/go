@@ -36,6 +36,9 @@ func TestCalibrate(t *testing.T) {
 	t.Run("KaratsubaMul", computeKaratsubaThreshold)
 	t.Run("BasicSqr", computeBasicSqrThreshold)
 	t.Run("KaratsubaSqr", computeKaratsubaSqrThreshold)
+	t.Run("ToomMul", computeToomThreshold)
+	t.Run("ToomSqr", computeToomSqrThreshold)
+	t.Run("FFTMul", computeFFTThreshold)
 	t.Run("DivRecursive", computeDivRecursiveThreshold)
 }
 
@@ -82,6 +85,21 @@ func benchSqr(size int) func() {
 	return func() {
 		z.sqr(nil, x)
 	}
+}
+
+func computeToomThreshold(t *testing.T) {
+	set := func(n int) { toomThreshold = n }
+	computeThreshold(t, "toom", set, 100, 10, 600, benchMul, 200, 16, 800)
+}
+
+func computeToomSqrThreshold(t *testing.T) {
+	set := func(n int) { toomSqrThreshold = n }
+	computeThreshold(t, "toomSqr", set, 200, 20, 1200, benchSqr, 400, 16, 1200)
+}
+
+func computeFFTThreshold(t *testing.T) {
+	set := func(n int) { fftThreshold = n }
+	computeThreshold(t, "fft", set, 1000, 250, 6000, benchMul, 1000, 500, 10000)
 }
 
 func computeDivRecursiveThreshold(t *testing.T) {
