@@ -1,7 +1,28 @@
 import Proofs.Kern.Kernels.MontMulMem
 import Proofs.Kern.Ast.MontMul
 
-/-! The body of `MontMul` against the arithmetic model, for one thread. -/
+/-! The body of `MontMul` against the arithmetic model, for one thread.
+
+`body_triple` at the end of this file: the syntax tree the compiler
+compiles (`Ast.MontMul.body`), run by one thread from the memory of a
+launch, stays in bounds and inside the contract's footprint, and leaves in
+its scratch words and its destination slot exactly what
+`Arith.Mont.montMulCore` computes from the limbs of its two source slots
+and of the modulus. Only layout facts are assumed (`Job.Ok`); the
+arithmetic contract (`m·mp ≡ -1`, `A·B < m·R`) is not needed here.
+
+The proof follows the loops of the kernel. Memory is described by
+`Job.Mem S D μ`: `μ` is the initial memory except that the scratch words
+are the limb vector `S` and the destination slot is `D`. A store to a
+scratch word or a destination limb is `Arith.Mont.upd` on `S` or `D`
+(`Mem.storeS`, `Mem.storeD`); a load of a source limb, a modulus limb or a
+scratch word reads the model's vector (`Mem.readA`, …), which for the
+sources uses that the destination slot is neither source slot. The two
+source slots may be the same slot. Each loop invariant says that `S`, `D`
+and the carry variable are the model's loop state after `k` iterations
+(`macStep`, `redStep`, `outerStep`, `subStep`); each straight-line block
+is executed symbolically (`kstep`). Line numbers refer to
+`src/math/big/_gen/kernels/montmul.go`. -/
 namespace Kern.MontMul
 open Arith.Mont (Limbs upd macStep macPhase redStep redPhase outerStep subStep finish montMulCore)
 open Kern.Mont Ast.MontMul
@@ -80,13 +101,16 @@ structure Ok : Prop where
 
 variable {J}
 
+/-- `n + 1` is a u32. -/
 theorem Ok.n32 (ok : J.Ok) : J.N + 1 < 2^32 := by
   have h := ok.te32
   rw [Nat.succ_mul] at h
   omega
 
-private theorem slot_span {env : BufEnv} {k n : U32} (hlen : (k.toNat + 1) * n.toNat ≤ env.len «p»)
-    (h32 : env.len «p» ≤ 2^32) : (k * n).toNat = k.toNat * n.toNat ∧ Span env «p» (k * n) n.toNat := by
+/-- The offset `k * n` of slot `k` does not wrap, and the slot is a span. -/
+private theorem slot_span {env : BufEnv} {k n : U32}
+    (hlen : (k.toNat + 1) * n.toNat ≤ env.len «p») (h32 : env.len «p» ≤ 2^32) :
+    (k * n).toNat = k.toNat * n.toNat ∧ Span env «p» (k * n) n.toNat := by
   rw [Nat.succ_mul] at hlen
   have e : (k * n).toNat = k.toNat * n.toNat := by
     rw [BitVec.toNat_mul]
@@ -102,6 +126,7 @@ theorem Ok.spanA (ok : J.Ok) : Span J.env «p» J.oa J.N := (slot_span ok.slotA 
 theorem Ok.spanB (ok : J.Ok) : Span J.env «p» J.ob J.N := (slot_span ok.slotB ok.lenP).2
 theorem Ok.spanD (ok : J.Ok) : Span J.env «p» J.od J.N := (slot_span ok.slotD ok.lenP).2
 
+/-- The scratch offset `tx * (n + 1)` does not wrap. -/
 theorem Ok.os_toNat (ok : J.Ok) : J.os.toNat = J.cx.toNat * (J.N + 1) := by
   have h := ok.te32
   have hn := ok.n32
@@ -132,8 +157,11 @@ structure Mem (J : Job) (S D : Limbs) (μ : Memory) : Prop where
 namespace Mem
 variable {S D : Limbs} {μ : Memory}
 
+/-- The initial memory. -/
 theorem init : J.Mem J.S0 J.D0 J.mem := ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩
 
+/-- A limb of slot `a[tx]` still has its initial value: it is neither a
+    destination limb (`d[tx] ≠ a[tx]`) nor a scratch word. -/
 theorem readA (ok : J.Ok) (h : J.Mem S D μ) {j : Nat} (hj : j < J.N) :
     μ (J.env.addr «p» (J.oa + BitVec.ofNat 32 j)) = J.A j := by
   refine h.frame _ ?_
@@ -166,6 +194,7 @@ theorem readM (ok : J.Ok) (h : J.Mem S D μ) {j : Nat} (hj : j < J.N) :
   · exact ok.spanD.apart ok.apartPM hk hb e.symm
   · exact ok.spanS.apart ok.apartSM hk hb e.symm
 
+/-- A store to scratch word `j`. -/
 theorem storeS (ok : J.Ok) (h : J.Mem S D μ) {j : Nat} (hj : j ≤ J.N) (v : U32) :
     J.Mem (upd S j v) D (update μ (J.env.addr «s» (J.os + BitVec.ofNat 32 j)) v) := by
   refine ⟨fun x hx => ?_, fun k hk => ?_, fun k hk => ?_⟩
@@ -178,6 +207,7 @@ theorem storeS (ok : J.Ok) (h : J.Mem S D μ) {j : Nat} (hj : j ≤ J.N) (v : U3
   · rw [update_other _ _ _ _ (ok.spanD.apart ok.apartPS hk (ok.spanS.inb (by omega)))]
     exact h.dest k hk
 
+/-- A store to destination limb `j`. -/
 theorem storeD (ok : J.Ok) (h : J.Mem S D μ) {j : Nat} (hj : j < J.N) (v : U32) :
     J.Mem S (upd D j v) (update μ (J.env.addr «p» (J.od + BitVec.ofNat 32 j)) v) := by
   refine ⟨fun x hx => ?_, fun k hk => ?_, fun k hk => ?_⟩
@@ -278,7 +308,7 @@ theorem fixed_update {v : Nat → U32} {k : Nat} (hk : 13 ≤ k) (x : U32) :
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
       (rw [e _ (by decide)]; assumption)
 
-/-! ### The loops -/
+/-! ### Symbolic execution -/
 
 theorem loop_zero {σ : Type} (f : Nat → σ → σ) (lo : Nat) (st : σ) :
     Arith.Mont.loop f lo 0 st = st := rfl
@@ -304,6 +334,9 @@ macro "kstep" "[" ts:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic|
     Nat.reduceLeDiff, ↓reduceIte, fixed_update, ofNat_succ, loop_zero, loop_succ, Nat.zero_add,
     true_and, and_true, $ts,*])
 
+/-! ### The loops -/
+
+/-- Lines 44-55, the body of the multiply-accumulate loop. -/
 def macBody : Stmt :=
   .bin .w32 «ix» .add (.var «ao») (.var «j1») ;;
   .load «w» «p» (.var «ix») ;;
@@ -318,6 +351,7 @@ def macBody : Stmt :=
   .store «s» (.var «ix») (.var «w») ;;
   .shift .w64 «c» .shr (.var «pr») 32
 
+/-- The multiply-accumulate loop iterates `macStep` on (scratch, `c`). -/
 theorem mac_loop (ok : J.Ok) (S D : Limbs) (vbw : U64) (vi : U32) :
     Triple J.env J.Rd J.Wr
       (fun σ => J.Fixed σ.v32 ∧ σ.v32 «i» = vi ∧ σ.v64 «bw» = vbw ∧ σ.v64 «c» = 0 ∧
@@ -346,6 +380,7 @@ theorem mac_loop (ok : J.Ok) (S D : Limbs) (vbw : U64) (vi : U32) :
   · intro σ ⟨hF, hi, hbw, hj, hc, hm⟩
     exact ⟨hF, hi, hbw, hc, hm⟩
 
+/-- Lines 73-84, the body of the reduction loop. -/
 def redBody : Stmt :=
   .load «w» «m» (.var «j2») ;;
   .widen «pr» (.var «w») ;;
@@ -360,6 +395,8 @@ def redBody : Stmt :=
   .store «s» (.var «ix») (.var «w») ;;
   .shift .w64 «c» .shr (.var «pr») 32
 
+/-- The reduction loop iterates `redStep` on (scratch, `c`), for
+    `j2 = 1 .. n-1`. -/
 theorem red_loop (ok : J.Ok) (hN : 1 ≤ J.N) (S D : Limbs) (vuw vth c0 : U64) (vi : U32) :
     Triple J.env J.Rd J.Wr
       (fun σ => J.Fixed σ.v32 ∧ σ.v32 «i» = vi ∧ σ.v64 «uw» = vuw ∧ σ.v64 «th» = vth ∧
@@ -390,6 +427,7 @@ theorem red_loop (ok : J.Ok) (hN : 1 ≤ J.N) (S D : Limbs) (vuw vth c0 : U64) (
   · intro σ ⟨hF, hi, huw, hth, hj, hc, hm⟩
     exact ⟨hF, hi, huw, hth, hc, hm⟩
 
+/-- Lines 39-95, the body of the outer loop. -/
 def outerBody : Stmt :=
   .bin .w32 «ix» .add (.var «bo») (.var «i») ;;
   .load «w» «p» (.var «ix») ;;
@@ -504,6 +542,7 @@ theorem zero_loop (ok : J.Ok) (S D : Limbs) :
   · intro σ ⟨hF, hte, hj, hm⟩
     exact ⟨hF, hm⟩
 
+/-- Lines 99-109, the body of the trial subtraction. -/
 def subBody : Stmt :=
   .bin .w32 «ix» .add (.var «to») (.var «j3») ;;
   .load «w» «s» (.var «ix») ;;
@@ -543,6 +582,7 @@ theorem sub_loop (ok : J.Ok) (S D : Limbs) :
   · intro σ ⟨hF, hj, hbr, hm⟩
     exact ⟨hF, hbr, hm⟩
 
+/-- Lines 115-118, the body of the copy-back loop. -/
 def copyBody : Stmt :=
   .bin .w32 «ix» .add (.var «to») (.var «j4») ;;
   .load «w» «s» (.var «ix») ;;
@@ -571,6 +611,7 @@ theorem copy_loop (ok : J.Ok) (S D : Limbs) :
   · intro σ ⟨hF, hj, hm⟩
     exact hm
 
+/-- Lines 97-120: trial subtraction and conditional copy-back. -/
 def finishCode : Stmt :=
   .assign .w64 «br» (.lit 0) ;;
   .loop «j3» (.var «zero») (.var «n») subBody ;;
@@ -600,7 +641,8 @@ theorem finish_triple (ok : J.Ok) (S D : Limbs) :
     rw [BitVec.lt_def] at hlt
     simp only [Cmp.eval, Opd.eval_var32, hw, hu, decide_eq_false_iff_not] at hc
     exact absurd hlt hc
-  · have e : finish S J.M J.N D = (Arith.Mont.loop (subStep S J.M) 0 J.N (D, 0)).1 := ite_eq_right hlt
+  · have e : finish S J.M J.N D = (Arith.Mont.loop (subStep S J.M) 0 J.N (D, 0)).1 :=
+      ite_eq_right hlt
     rw [e]
     refine Triple.ifThen ?_ (fun σ h _ => h.2.2.2)
     intro σ ⟨⟨hF, hw, hu, hm⟩, hc⟩
@@ -608,6 +650,7 @@ theorem finish_triple (ok : J.Ok) (S D : Limbs) :
     simp only [Cmp.eval, Opd.eval_var32, hw, hu, decide_eq_true_eq] at hc
     exact absurd hc hlt
 
+/-- Lines 25-120: what a thread with a job executes. -/
 def active : Stmt :=
   .load «w» «a» (.var «tx») ;;
   .bin .w32 «ao» .mul (.var «w») (.var «n») ;;
