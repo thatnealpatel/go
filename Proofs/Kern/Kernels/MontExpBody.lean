@@ -897,6 +897,282 @@ theorem mul_triple (T : Limbs) :
 
 end Mul
 
+/-! ### The model's slots -/
+
+theorem mulStep_get (f : MulFn) (pa' pb' pd' : Slot) (S : Slots) :
+    (mulStep f pa' pb' pd' S).get =
+      put S.get pd' (f (S.get pa') (S.get pb') S.T (S.get pd')).2 := by
+  funext r; cases pd' <;> cases r <;> rfl
+
+theorem expStep_act {f : MulFn} {y : Limbs} {vlast vk : U32} {g : ExpSt}
+    (h : (expSel y vlast vk g.sc).act ≠ 0) :
+    expStep f y vlast vk g =
+      ⟨mulStep f (expSel y vlast vk g.sc).pa (expSel y vlast vk g.sc).pb
+        (expSel y vlast vk g.sc).pd g.sl, (expSel y vlast vk g.sc).sc⟩ :=
+  (Arith.Mont.expStep_of_sel f rfl).trans (ite_eq_left h)
+
+theorem expStep_idle {f : MulFn} {y : Limbs} {vlast vk : U32} {g : ExpSt}
+    (h : (expSel y vlast vk g.sc).act = 0) :
+    expStep f y vlast vk g = ⟨g.sl, (expSel y vlast vk g.sc).sc⟩ :=
+  (Arith.Mont.expStep_of_sel f rfl).trans (ite_eq_right (fun h' => h' h))
+
+theorem expStep_sc (f : MulFn) (y : Limbs) (vlast vk : U32) (g : ExpSt) :
+    (expStep f y vlast vk g).sc = (expSel y vlast vk g.sc).sc := by
+  by_cases h : (expSel y vlast vk g.sc).act = 0
+  · rw [expStep_idle h]
+  · rw [expStep_act h]
+
+/-- The scanner moves only on the even iterations between 2 and `last`. -/
+theorem expSel_sc (y : Limbs) (vlast vk : U32) (sc : Scan) :
+    (expSel y vlast vk sc).sc =
+      if ¬ vk < 2 ∧ vk < vlast ∧ vk &&& 1 = 0 then scanStep y sc else sc := by
+  unfold expSel
+  by_cases h1 : vk < 2
+  · rw [ite_eq_left h1, ite_eq_right (fun h : ¬ vk < 2 ∧ _ => h.1 h1)]
+    split <;> rfl
+  · rw [ite_eq_right h1]
+    by_cases h3 : vk < vlast
+    · rw [ite_eq_left h3]
+      by_cases h4 : vk &&& 1 = 0
+      · rw [ite_eq_left h4, ite_eq_left ⟨h1, h3, h4⟩]
+      · rw [ite_eq_right h4, ite_eq_right (fun h : _ ∧ _ ∧ _ => h4 h.2.2)]
+    · rw [ite_eq_right h3, ite_eq_right (fun h : _ ∧ _ ∧ _ => h3 h.2.1)]
+
+/-! ### The main loop (lines 78-203) -/
+
+/-- The scratch slots after the set-up loop and `s[oo] = 1`. -/
+def init (J : Job) : Slots :=
+  { Arith.Mont.loop (expInitStep J.X J.RR) 0 J.N J.sl0 with
+    Z := upd (Arith.Mont.loop (expInitStep J.X J.RR) 0 J.N J.sl0).Z 0 1 }
+
+/-- The model's main loop after `j` iterations. -/
+def run (J : Job) (j : Nat) : ExpSt :=
+  Arith.Mont.loop (fun r g => expStep J.mm J.Y (J.ce * 64 + 2) (BitVec.ofNat 32 r) g) 0 j
+    ⟨J.init, ⟨J.ce, 0, 0, 0⟩⟩
+
+theorem run_zero : J.run 0 = ⟨J.init, ⟨J.ce, 0, 0, 0⟩⟩ := rfl
+
+theorem run_succ (j : Nat) :
+    J.run (j + 1) = expStep J.mm J.Y (J.ce * 64 + 2) (BitVec.ofNat 32 j) (J.run j) := by
+  unfold run; rw [loop_succ, Nat.zero_add]
+
+private theorem sixtyfour : (64 : U32).toNat = 64 := rfl
+private theorem two : (2 : U32).toNat = 2 := rfl
+
+theorem Ok.last_toNat (ok : J.Ok) : (J.ce * 64 + 2).toNat = 64 * J.E + 2 := by
+  have h := ok.ops32
+  have e1 : (J.ce * 64).toNat = J.E * 64 :=
+    (toNat_mul_lt (by rw [sixtyfour]; show J.E * 64 < _; omega)).trans (by rw [sixtyfour]; rfl)
+  exact (toNat_add_lt (by rw [e1, two]; omega)).trans (by rw [e1, two]; omega)
+
+theorem Ok.ops_toNat (ok : J.Ok) : (J.ce * 64 + 2 + 1).toNat = 64 * J.E + 3 := by
+  have h := ok.ops32
+  exact (toNat_add_lt (by rw [ok.last_toNat, one']; omega)).trans
+    (by rw [ok.last_toNat, one'])
+
+/-- Before iteration `j` the scanner has `32e - ⌊(j-1)/2⌋` exponent bits
+    left. -/
+theorem Ok.scan (ok : J.Ok) (j : Nat) (hj : j ≤ 64 * J.E + 3) :
+    ScanInv J.Y (J.run j).sc (32 * J.E - (j - 1) / 2) := by
+  have h32 := ok.ops32
+  induction j with
+  | zero =>
+    refine ⟨?_, ?_, ?_⟩
+    · show (0 : U32).toNat < 32; decide
+    · show 32 * J.E + 0 = 32 * J.E - 0; omega
+    · intro h; exact absurd h (by show ¬ 0 < (0 : U32).toNat; decide)
+  | succ j ih =>
+    have ih := ih (by omega)
+    have hj32 : j < 2^32 := by omega
+    have hpar : (BitVec.ofNat 32 j &&& (1 : U32) = 0) ↔ j % 2 = 0 := by
+      constructor
+      · intro h
+        have := congrArg BitVec.toNat h
+        rwa [Arith.Mont.ofNat_and_one hj32] at this
+      · intro h
+        exact BitVec.eq_of_toNat_eq (by rw [Arith.Mont.ofNat_and_one hj32, h]; rfl)
+    rw [run_succ, expStep_sc, expSel_sc]
+    by_cases hc : ¬ BitVec.ofNat 32 j < 2 ∧ BitVec.ofNat 32 j < J.ce * 64 + 2 ∧
+        BitVec.ofNat 32 j &&& 1 = 0
+    · rw [ite_eq_left hc]
+      rw [Arith.Mont.ofNat_lt_iff hj32, Arith.Mont.ofNat_lt_iff hj32, ok.last_toNat, hpar,
+        two] at hc
+      obtain ⟨h1, h2, h3⟩ := hc
+      have e : 32 * J.E - (j - 1) / 2 = (32 * J.E - (j + 1 - 1) / 2) + 1 := by omega
+      rw [e] at ih
+      exact (Arith.Mont.scanStep_inv (e := J.E) ih (by omega)).1
+    · rw [ite_eq_right hc]
+      rw [Arith.Mont.ofNat_lt_iff hj32, Arith.Mont.ofNat_lt_iff hj32, ok.last_toNat, hpar,
+        two] at hc
+      have e : 32 * J.E - (j + 1 - 1) / 2 = 32 * J.E - (j - 1) / 2 := by omega
+      rw [e]; exact ih
+
+/-- Lines 80-113: choose the operands of this iteration. -/
+def selCode : Stmt :=
+  .ifElse .w32 .lt (.var «k») (.lit 2) (
+    .assign .w32 «pb» (.var «yo») ;;
+    .ifElse .w32 .eq (.var «k») (.lit 0) (
+      .assign .w32 «pa» (.var «xo») ;;
+      .assign .w32 «pd» (.var «xo»)
+    ) (
+      .assign .w32 «pa» (.var «oo») ;;
+      .assign .w32 «pd» (.var «ao»)
+    )
+  ) (
+    .assign .w32 «pa» (.var «ao») ;;
+    .assign .w32 «pd» (.var «ao») ;;
+    .ifElse .w32 .lt (.var «k») (.var «last») (
+      .bin .w32 «par» .and (.var «k») (.lit 1) ;;
+      .ifElse .w32 .eq (.var «par») (.lit 0) (
+        .ifThen .w32 .eq (.var «nb») (.lit 0) (
+          .bin .w32 «wi» .sub (.var «wi») (.lit 1) ;;
+          .bin .w32 «ix» .add (.var «eo») (.var «wi») ;;
+          .load «ew» «c» (.var «ix») ;;
+          .assign .w32 «nb» (.lit 32)
+        ) ;;
+        .shift .w32 «top» .shr (.var «ew») 31 ;;
+        .shift .w32 «ew» .shl (.var «ew») 1 ;;
+        .bin .w32 «nb» .sub (.var «nb») (.lit 1) ;;
+        .assign .w32 «pb» (.var «ao»)
+      ) (
+        .assign .w32 «pb» (.var «xo») ;;
+        .assign .w32 «act» (.var «top»)
+      )
+    ) (
+      .assign .w32 «pb» (.var «oo»)
+    )
+  )
+
+/-- Lines 79-203, the body of the main loop. -/
+def stepCode : Stmt :=
+  .assign .w32 «act» (.lit 1) ;;
+  selCode ;;
+  .ifThen .w32 .ne (.var «act») (.lit 0) mulCode
+
+/-- One iteration of the main loop is `expStep` on the scratch and the
+    scanner. `hscan`: if this iteration loads an exponent word, its index
+    `wi - 1` is inside the exponent. -/
+theorem step_triple (ok : J.Ok) (vk vops vlast : U32) (Z : Limbs) (g : ExpSt)
+    (hscan : ¬ vk < 2 → vk < vlast → vk &&& 1 = 0 → g.sc.nb = 0 →
+      1 ≤ g.sc.wi.toNat ∧ g.sc.wi.toNat ≤ J.E) :
+    Triple J.env J.Rd J.Wr
+      (fun σ => J.Fixed σ.v32 ∧ σ.v32 «k» = vk ∧ σ.v32 «ops» = vops ∧ σ.v32 «last» = vlast ∧
+        σ.v32 «wi» = g.sc.wi ∧ σ.v32 «nb» = g.sc.nb ∧ σ.v32 «ew» = g.sc.ew ∧
+        σ.v32 «top» = g.sc.top ∧ J.Mem g.sl.get g.sl.T Z σ.mem)
+      stepCode
+      (fun σ => J.Vars vk vops vlast (expSel J.Y vlast vk g.sc) σ.v32 ∧
+        J.Mem (expStep J.mm J.Y vlast vk g).sl.get (expStep J.mm J.Y vlast vk g).sl.T Z σ.mem) := by
+  refine Triple.peel 2 (M := fun σ => J.Fixed σ.v32 ∧ σ.v32 «k» = vk ∧ σ.v32 «ops» = vops ∧
+    σ.v32 «last» = vlast ∧ σ.v32 «pa» = J.off (expSel J.Y vlast vk g.sc).pa ∧
+    σ.v32 «pb» = J.off (expSel J.Y vlast vk g.sc).pb ∧
+    σ.v32 «pd» = J.off (expSel J.Y vlast vk g.sc).pd ∧
+    σ.v32 «wi» = (expSel J.Y vlast vk g.sc).sc.wi ∧ σ.v32 «nb» = (expSel J.Y vlast vk g.sc).sc.nb ∧
+    σ.v32 «ew» = (expSel J.Y vlast vk g.sc).sc.ew ∧
+    σ.v32 «top» = (expSel J.Y vlast vk g.sc).sc.top ∧
+    σ.v32 «act» = (expSel J.Y vlast vk g.sc).act ∧ J.Mem g.sl.get g.sl.T Z σ.mem) ?_ ?_
+  · -- the selection, one path at a time
+    intro σ ⟨hF, hk, hops, hlast, hwi, hnb, hew, htop, hm⟩
+    by_cases h1 : vk < 2
+    · by_cases h2 : vk = 0
+      · estep [stepCode, selCode, hF, hF.hxo, hF.hyo, hF.hoo, hF.hao, hk, hops, hlast, hwi, hnb,
+          hew, htop, hm, h1, eq_true h2, expSel, true_implies, false_implies, not_true_eq_false,
+          and_self]
+      · estep [stepCode, selCode, hF, hF.hxo, hF.hyo, hF.hoo, hF.hao, hk, hops, hlast, hwi, hnb,
+          hew, htop, hm, h1, h2, expSel, true_implies, false_implies, not_true_eq_false,
+          and_self]
+    · by_cases h3 : vk < vlast
+      · by_cases h4 : vk &&& 1 = 0
+        · by_cases h5 : g.sc.nb = 0
+          · obtain ⟨hw1, hw2⟩ := hscan h1 h3 h4 h5
+            have hj : (g.sc.wi - 1).toNat < J.E := by
+              have := g.sc.wi.isLt
+              rw [BitVec.toNat_sub, toNat_1]; omega
+            have e : J.ry + (g.sc.wi - 1) = J.ry + BitVec.ofNat 32 (g.sc.wi - 1).toNat := by
+              rw [ofNat_toNat]
+            have hb : (J.ry + (g.sc.wi - 1)).toNat < J.env.len «c» := by
+              rw [e]; exact ok.inbY (Nat.le_of_lt hj)
+            have hr : J.Rd (J.env.addr «c» (J.ry + (g.sc.wi - 1))) := by
+              rw [e]; exact rdY (Nat.le_of_lt hj)
+            have hv : σ.mem (J.env.addr «c» (J.ry + (g.sc.wi - 1))) =
+                J.Y (g.sc.wi - 1).toNat := by
+              rw [e]; exact hm.readY ok (Nat.le_of_lt hj)
+            estep [stepCode, selCode, hF, hF.hxo, hF.hyo, hF.hoo, hF.hao, hF.heo, hk, hops,
+              hlast, hwi, hnb, hew, htop, hm, h1, h3, eq_true h4, eq_true h5, hb, hr, hv, expSel,
+              scanStep, true_implies, false_implies, not_true_eq_false, and_self]
+          · estep [stepCode, selCode, hF, hF.hxo, hF.hyo, hF.hoo, hF.hao, hF.heo, hk, hops,
+              hlast, hwi, hnb, hew, htop, hm, h1, h3, eq_true h4, h5, expSel, scanStep,
+              true_implies, false_implies, not_true_eq_false, and_self]
+        · estep [stepCode, selCode, hF, hF.hxo, hF.hyo, hF.hoo, hF.hao, hk, hops, hlast, hwi,
+            hnb, hew, htop, hm, h1, h3, h4, expSel, true_implies, false_implies,
+            not_true_eq_false, and_self]
+      · estep [stepCode, selCode, hF, hF.hxo, hF.hyo, hF.hoo, hF.hao, hk, hops, hlast, hwi, hnb,
+          hew, htop, hm, h1, h3, expSel, true_implies, false_implies, not_true_eq_false,
+          and_self]
+  -- the multiplication, if `act != 0`
+  by_cases hact : (expSel J.Y vlast vk g.sc).act = 0
+  · rw [expStep_idle hact]
+    refine Triple.ifThen ?_ ?_
+    · intro σ ⟨⟨_, _, _, _, _, _, _, _, _, _, _, hA, _⟩, hc⟩
+      simp only [Opd.eval_var32, Opd.eval_lit, cmp_ne_true] at hc
+      exact absurd (hA.trans hact) hc
+    · intro σ ⟨hF, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, _, hm⟩ _
+      exact ⟨⟨hF, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩, hm⟩
+  · rw [expStep_act hact]
+    refine Triple.ifThen ?_ ?_
+    · refine ((mul_triple ok vk vops vlast (expSel J.Y vlast vk g.sc) g.sl.get Z g.sl.T).pre
+        ?_).post ?_
+      · intro σ ⟨⟨hF, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, _, hm⟩, _⟩
+        exact ⟨⟨hF, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩, hm⟩
+      · intro σ ⟨hV, hm⟩
+        refine ⟨hV, ?_⟩
+        rw [mulStep_get]; exact hm
+    · intro σ ⟨_, _, _, _, _, _, _, _, _, _, _, hA, _⟩ hc
+      simp only [Opd.eval_var32, Opd.eval_lit, cmp_ne_false] at hc
+      exact absurd (hA.symm.trans hc) hact
+
+/-- The main loop iterates `expStep`. -/
+theorem main_loop (ok : J.Ok) (Z : Limbs) :
+    Triple J.env J.Rd J.Wr
+      (fun σ => J.Fixed σ.v32 ∧ σ.v32 «ops» = J.ce * 64 + 2 + 1 ∧
+        σ.v32 «last» = J.ce * 64 + 2 ∧ σ.v32 «wi» = J.ce ∧ σ.v32 «nb» = 0 ∧ σ.v32 «ew» = 0 ∧
+        σ.v32 «top» = 0 ∧ J.Mem J.init.get J.init.T Z σ.mem)
+      (.loop «k» (.var «zero») (.var «ops») stepCode)
+      (fun σ => J.Fixed σ.v32 ∧
+        J.Mem (J.run (J.ce * 64 + 2 + 1).toNat).sl.get (J.run (J.ce * 64 + 2 + 1).toNat).sl.T Z
+          σ.mem) := by
+  have h32 := ok.ops32
+  have hops := ok.ops_toNat
+  refine Triple.countFrom (fun j σ => J.Fixed σ.v32 ∧ σ.v32 «k» = BitVec.ofNat 32 j ∧
+      σ.v32 «ops» = J.ce * 64 + 2 + 1 ∧ σ.v32 «last» = J.ce * 64 + 2 ∧
+      σ.v32 «wi» = (J.run j).sc.wi ∧ σ.v32 «nb» = (J.run j).sc.nb ∧
+      σ.v32 «ew» = (J.run j).sc.ew ∧ σ.v32 «top» = (J.run j).sc.top ∧
+      J.Mem (J.run j).sl.get (J.run j).sl.T Z σ.mem) 0 (J.ce * 64 + 2 + 1).toNat ?_ ?_ ?_ ?_
+  · intro σ ⟨hF, h1, h2, h3, h4, h5, h6, hm⟩
+    estep [hF, hF.hzero, h1, h2, h3, h4, h5, h6, run_zero, hm]
+    rfl
+  · intro j σ hj ⟨hF, hk, h1, _⟩
+    estep [hk, h1]
+    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+  · intro j hj
+    have hj32 : j < 2^32 := by omega
+    refine (step_triple ok (BitVec.ofNat 32 j) (J.ce * 64 + 2 + 1) (J.ce * 64 + 2) Z (J.run j)
+      ?_).post ?_
+    · intro c1 c2 c3 c4
+      rw [Arith.Mont.ofNat_lt_iff hj32] at c1 c2
+      rw [ok.last_toNat] at c2
+      rw [two] at c1
+      have c3' := congrArg BitVec.toNat c3
+      rw [Arith.Mont.ofNat_and_one hj32] at c3'
+      have c3'' : j % 2 = 0 := c3'
+      obtain ⟨_, hrem, _⟩ := ok.scan j (by omega)
+      have c4' : (J.run j).sc.nb.toNat = 0 := by rw [c4]; rfl
+      omega
+    · intro σ ⟨hV, hm⟩
+      estep [hV.fixed, hV.hk, hV.hops, hV.hlast, hV.hwi, hV.hnb, hV.hew, hV.htop, run_succ,
+        expStep_sc, hm]
+  · intro σ ⟨hF, _, _, _, _, _, _, _, hm⟩
+    exact ⟨hF, hm⟩
+
 end Job
 
 end Kern.MontExp
