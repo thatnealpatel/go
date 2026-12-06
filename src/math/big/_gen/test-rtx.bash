@@ -53,16 +53,19 @@ done
 	exit 1
 }
 
+# Cold runs create a context for every call or batch, so they take a
+# while: print each test as it runs.
 run=$(IFS='|'; echo "${required[*]}")
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
 for warm in 0 1; do
-	out=$(GGC_CUDA_WARM=$warm "$go" test -count=1 -tags cuda -v -run "^($run)\$" math/big 2>&1) || {
-		printf '%s\n' "$out"
+	echo "--- GGC_CUDA_WARM=$warm"
+	GGC_CUDA_WARM=$warm "$go" test -count=1 -tags cuda -v -timeout 60m -run "^($run)\$" math/big 2>&1 | tee "$log" || {
 		echo "CUDA acceptance failed (GGC_CUDA_WARM=$warm)" >&2
 		exit 1
 	}
-	printf '%s\n' "$out"
 	for t in "${required[@]}"; do
-		printf '%s\n' "$out" | grep -q "^--- PASS: $t (" || { echo "$t did not pass (GGC_CUDA_WARM=$warm)" >&2; exit 1; }
+		grep -q "^--- PASS: $t (" "$log" || { echo "$t did not pass (GGC_CUDA_WARM=$warm)" >&2; exit 1; }
 	done
 done
 

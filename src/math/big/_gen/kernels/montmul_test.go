@@ -23,7 +23,9 @@ package kernels
 // Preconditions: A_t, B_t < R and A_t·B_t < m·R (for example A_t, B_t < m),
 // which keeps the final accumulator below 2m; every slot number < len(p)/n; d
 // is injective; no d[t] equals any a[u] or b[u]. a[t] == b[t] (squaring)
-// and sources shared between threads are allowed.
+// and sources shared between threads are allowed. len(p) <= 2^32 and
+// jobs*(n+1) < 2^32 (at 2^32 the last thread's scratch bound wraps to 0
+// and its scratch is not cleared); p and s overlap no other buffer.
 // Footprint of thread t: reads a[t], b[t], d[t], slots a[t] and b[t], all
 // of m, and its scratch; writes slot d[t] and its scratch.
 
