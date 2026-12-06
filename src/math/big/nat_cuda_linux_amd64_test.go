@@ -7,14 +7,48 @@
 package big
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
 	"internal/testenv"
 	"math/bits"
 	"math/rand/v2"
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 )
+
+// TestMain selects the device lifetime for this test binary's tests and
+// benchmarks. By default every device call opens and closes a cold
+// session; with GGC_CUDA_WARM=1 the binary holds one warm session that the
+// routes share, and closes it at the end.
+func TestMain(m *testing.M) {
+	os.Exit(cudaTestMain(m))
+}
+
+func cudaTestMain(m *testing.M) int {
+	if os.Getenv("GGC_CUDA_WARM") != "1" {
+		return m.Run()
+	}
+	s, err := openCUDASession()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "GGC_CUDA_WARM=1: cannot open a warm CUDA session: %v\n", err)
+		if os.Getenv("GGC_REQUIRE_CUDA") == "1" {
+			return 1
+		}
+		return m.Run()
+	}
+	cudaWarm.Store(s)
+	code := m.Run()
+	cudaWarm.Store(nil)
+	if err := s.close(); err != nil {
+		fmt.Fprintf(os.Stderr, "closing the warm CUDA session: %v\n", err)
+		code = max(code, 1)
+	}
+	return code
+}
 
 var cudaAddVectors = []struct {
 	x, y [4]Word
@@ -36,6 +70,65 @@ func requireCUDA(t *testing.T) {
 	}
 }
 
+// cudaSimulatorPrefix starts the device name reported by the simulated
+// driver in _gen/cudasim.
+const cudaSimulatorPrefix = "cudasim"
+
+func cudaDeviceName() (string, error) {
+	d, err := openCUDADriver()
+	if err != nil {
+		return "", err
+	}
+	if err := cudaCheck("cuInit", d.init(0)); err != nil {
+		return "", err
+	}
+	var device int32
+	if err := cudaCheck("cuDeviceGet(0)", d.deviceGet(&device, 0)); err != nil {
+		return "", err
+	}
+	var name [256]byte
+	if err := cudaCheck("cuDeviceGetName", d.deviceGetName(&name[0], int32(len(name)), device)); err != nil {
+		return "", err
+	}
+	n, _, _ := bytes.Cut(name[:], []byte{0})
+	return string(n), nil
+}
+
+// TestCUDADevice rejects the simulated driver unless the run declares it
+// with GGC_CUDA_SIMULATOR=1 (_gen/test-sim.bash), so that a simulator run
+// cannot pass for hardware acceptance.
+func TestCUDADevice(t *testing.T) {
+	requireCUDA(t)
+	name, err := cudaDeviceName()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sim := strings.HasPrefix(name, cudaSimulatorPrefix)
+	if declared := os.Getenv("GGC_CUDA_SIMULATOR") == "1"; sim != declared {
+		if sim {
+			t.Fatalf("CUDA device 0 is %q: the simulated driver is loaded, not a GPU", name)
+		}
+		t.Fatalf("GGC_CUDA_SIMULATOR=1, but CUDA device 0 is %q", name)
+	}
+	lifetime := "cold sessions"
+	if cudaWarm.Load() != nil {
+		lifetime = "a warm session"
+	}
+	t.Logf("CUDA device 0: %q; routes use %s", name, lifetime)
+}
+
+// requirePublished fails t unless route r published exactly want device
+// results while f ran. CPU fallbacks do not count.
+func requirePublished(t *testing.T, r *cudaRoute, want uint64, f func()) {
+	t.Helper()
+	before := r.published.Load()
+	f()
+	if got := r.published.Load() - before; got != want {
+		t.Fatalf("%s published %d device results; want %d", r.name, got, want)
+	}
+	t.Logf("%s published %d device results", r.name, want)
+}
+
 func TestCUDADeviceAdd(t *testing.T) {
 	requireCUDA(t)
 	for _, v := range cudaAddVectors {
@@ -49,18 +142,50 @@ func TestCUDADeviceAdd(t *testing.T) {
 	}
 }
 
-// Run -coverprofile with just this test to observe the success-only copy
-// in nat.add executed by Int.Add, not by a direct device call from a test.
+// TestCUDAIntAdd requires every eligible addition made through Int.Add,
+// not a direct device call from a test, to publish a device sum.
 func TestCUDAIntAdd(t *testing.T) {
 	requireCUDA(t)
-	for _, v := range cudaAddVectors {
-		var got Int
-		got.Add(new(Int).SetBits(v.x[:]), new(Int).SetBits(v.y[:]))
-		if want := nat(v.want[:]).norm(); !slices.Equal(got.Bits(), want) {
-			t.Errorf("Int.Add(%#x, %#x) = %#x; want %#x", v.x, v.y, got.Bits(), want)
+	// checkCUDAAddAliasing(t, n) makes 5n eligible additions.
+	requirePublished(t, cudaAddRoute, uint64(len(cudaAddVectors)+5*4), func() {
+		for _, v := range cudaAddVectors {
+			var got Int
+			got.Add(new(Int).SetBits(v.x[:]), new(Int).SetBits(v.y[:]))
+			if want := nat(v.want[:]).norm(); !slices.Equal(got.Bits(), want) {
+				t.Errorf("Int.Add(%#x, %#x) = %#x; want %#x", v.x, v.y, got.Bits(), want)
+			}
 		}
-	}
-	checkCUDAAddAliasing(t, 4)
+		checkCUDAAddAliasing(t, 4)
+	})
+}
+
+// TestCUDAIntAddConcurrent adds on several goroutines, which share the
+// warm session if one is held.
+func TestCUDAIntAddConcurrent(t *testing.T) {
+	requireCUDA(t)
+	const goroutines, adds = 8, 16
+	v := cudaAddVectors[3]
+	want := nat(v.want[:]).norm()
+	requirePublished(t, cudaAddRoute, goroutines*adds, func() {
+		errc := make(chan error, goroutines)
+		for range goroutines {
+			go func() {
+				x, y := new(Int).SetBits(v.x[:]), new(Int).SetBits(v.y[:])
+				for range adds {
+					if got := new(Int).Add(x, y); !slices.Equal(got.Bits(), want) {
+						errc <- fmt.Errorf("Int.Add = %#x; want %#x", got.Bits(), want)
+						return
+					}
+				}
+				errc <- nil
+			}()
+		}
+		for range goroutines {
+			if err := <-errc; err != nil {
+				t.Error(err)
+			}
+		}
+	})
 }
 
 func TestCUDAIneligible(t *testing.T) {
@@ -93,7 +218,7 @@ func TestCUDAUnavailable(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmd := testenv.Command(t, exe, "-test.run=^TestCUDAUnavailable$")
-		cmd.Env = append(cmd.Environ(), child+"=1", "CUDA_VISIBLE_DEVICES=")
+		cmd.Env = append(cmd.Environ(), child+"=1", "CUDA_VISIBLE_DEVICES=", "GGC_CUDA_WARM=")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("CUDA-disabled child: %v\n%s", err, out)
 		}
@@ -105,9 +230,11 @@ func TestCUDAUnavailable(t *testing.T) {
 		t.Fatal("device add unexpectedly succeeded with CUDA_VISIBLE_DEVICES empty")
 	}
 	x, y := v.x, v.y
-	if got := nat(nil).add(x[:], y[:]); !slices.Equal(got, v.want[:]) || x != v.x || y != v.y {
-		t.Fatalf("fallback add(%#x, %#x) = %#x, inputs now %#x, %#x; want %#x", v.x, v.y, got, x, y, v.want)
-	}
+	requirePublished(t, cudaAddRoute, 0, func() {
+		if got := nat(nil).add(x[:], y[:]); !slices.Equal(got, v.want[:]) || x != v.x || y != v.y {
+			t.Fatalf("fallback add(%#x, %#x) = %#x, inputs now %#x, %#x; want %#x", v.x, v.y, got, x, y, v.want)
+		}
+	})
 	// The fallback may add in place: z aliases x with room for the carry.
 	// Check the result, the other input, and the backing array beyond the result.
 	backing := [6]Word{_M, _M, _M, _M, 42, 99}
@@ -191,9 +318,108 @@ func TestCUDAExistingContext(t *testing.T) {
 	if err != nil || got != v.want {
 		t.Errorf("add256CUDA with a caller context = %#x, %v; want %#x", got, err, v.want)
 	}
+	// A session never takes over a thread that has a current context.
+	if c, err := d.newContext(); !errors.Is(err, errCUDAContextInUse) {
+		t.Errorf("newContext on a thread with a current context = %#x, %v; want %v", c, err, errCUDAContextInUse)
+	}
 	var after uintptr
 	check("cuCtxGetCurrent", d.ctxGetCurrent(&after))
 	if after != ctx {
 		t.Errorf("CUDA caller context changed: got %#x; want %#x", after, ctx)
+	}
+}
+
+func TestCUDASession(t *testing.T) {
+	requireCUDA(t)
+	s, err := openCUDASession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first cudaMem
+	for i := range 2 {
+		err := s.run(func(w *cudaWorker) error {
+			for range 2 {
+				if _, err := w.function(add256PTX, "add_limbs"); err != nil {
+					return err
+				}
+			}
+			if len(w.modules) != 1 {
+				return fmt.Errorf("%d modules loaded; want 1", len(w.modules))
+			}
+			a, err := w.alloc(9)
+			if err != nil {
+				return err
+			}
+			b, err := w.alloc(9)
+			if err != nil {
+				return err
+			}
+			if a == b {
+				return fmt.Errorf("alloc returned %#x twice in one batch", a.ptr)
+			}
+			if i == 0 {
+				first = a
+			} else if a != first {
+				return fmt.Errorf("batch %d did not reuse buffer %#x", i, first.ptr)
+			}
+			if err := w.copyIn(a, make([]uint32, 10)); err == nil {
+				return errors.New("copyIn overran its buffer")
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.run(func(*cudaWorker) error { return nil }); !errors.Is(err, errCUDASessionClosed) {
+		t.Fatalf("run after close = %v; want %v", err, errCUDASessionClosed)
+	}
+}
+
+// TestCUDASessionFault checks that a kernel fault stops the session and
+// that it still closes. Hardware need not fault on a small overrun, so it
+// needs the simulated driver, which bounds-checks every access.
+func TestCUDASessionFault(t *testing.T) {
+	requireCUDA(t)
+	if os.Getenv("GGC_CUDA_SIMULATOR") != "1" {
+		t.Skip("needs the simulated driver (GGC_CUDA_SIMULATOR=1)")
+	}
+	s, err := openCUDASession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.run(func(w *cudaWorker) error {
+		fn, err := w.function(add256PTX, "add_limbs")
+		if err != nil {
+			return err
+		}
+		in, err := w.alloc(8)
+		if err != nil {
+			return err
+		}
+		out, err := w.alloc(8) // no room for the carry word
+		if err != nil {
+			return err
+		}
+		if err := w.copyIn(in, make([]uint32, 8)); err != nil {
+			return err
+		}
+		one := [3]uint32{1, 1, 1}
+		if err := w.launch(fn, one, one, cudaPtr(in), cudaPtr(in), cudaPtr(out)); err != nil {
+			return err
+		}
+		return w.sync()
+	})
+	if err == nil {
+		t.Fatal("add_limbs with a short output buffer did not fault")
+	}
+	if err := s.run(func(*cudaWorker) error { return nil }); !errors.Is(err, errCUDASessionStopped) {
+		t.Fatalf("run after a fault = %v; want %v", err, errCUDASessionStopped)
+	}
+	if err := s.close(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -3,9 +3,10 @@
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file.
 
-# Opt-in hardware acceptance for the cuda-tagged Int.Add fast path, not a
+# Opt-in hardware acceptance for the cuda-tagged device routes, not a
 # correctness fallback test. It requires a CUDA driver with device 0 visible
-# and uses the bin/go of the GOROOT containing this script.
+# and uses the bin/go of the GOROOT containing this script. It fails on the
+# simulated driver of _gen/cudasim (see _gen/test-sim.bash).
 
 set -euo pipefail
 
@@ -13,25 +14,43 @@ GOROOT=$(cd -- "$(dirname -- "$0")/../../../.." && pwd)
 export GOROOT
 go="$GOROOT/bin/go"
 export CC=/bin/false CGO_ENABLED=bindings GOEXPERIMENT=runtimecgopurego,cgobindings GOTOOLCHAIN=local GGC_REQUIRE_CUDA=1
+# TestCUDADevice fails on the simulator unless a run declares it.
+unset GGC_CUDA_SIMULATOR GGC_CUDA_WARM
+
+# Tests that must run and pass, with cold and with warm sessions. A route
+# that claims the GPU adds here the test requiring that its public or batch
+# entry published device-computed results (requirePublished in the cuda
+# tests): a numerically correct run can otherwise pass on CPU fallback.
+required=(
+	TestCUDADevice          # device 0 is a GPU, not the simulator
+	TestCUDADeviceAdd
+	TestCUDAExistingContext
+	TestCUDASession
+	TestCUDAIntAdd          # Int.Add published nat.add device sums
+)
 
 # Don't silently succeed on a tree or configuration without the backend.
 list=$("$go" test -tags cuda -list '^TestCUDA' math/big)
-for t in TestCUDADeviceAdd TestCUDAIntAdd TestCUDAExistingContext; do
+for t in "${required[@]}"; do
 	printf '%s\n' "$list" | grep -qx "$t" || { echo "missing hardware test: $t" >&2; exit 1; }
 done
-"$go" test -count=1 -tags cuda -v -run '^TestCUDA(DeviceAdd|ExistingContext)$' math/big
 
-# Int.Add intentionally falls back on driver errors. Check the success-only
-# copy was actually reached from the public API, not just from a direct launch.
-profile=$(mktemp)
-trap 'rm -f "$profile"' EXIT
-"$go" test -count=1 -tags cuda -v -run '^TestCUDAIntAdd$' -coverprofile="$profile" math/big
-line=$(awk '/^[[:space:]]*copy\(z, sum\[:\]\)/ { print NR }' "$GOROOT/src/math/big/nat_cuda_linux_amd64.go")
-[ -n "$line" ] && [ "$(printf '%s\n' "$line" | wc -l)" = 1 ] || { echo 'cannot identify CUDA success branch' >&2; exit 1; }
-awk -v line="$line" '/^math\/big\/nat_cuda_linux_amd64\.go:/ {
-	sub(/^[^:]+:/, "", $1); split($1, pos, /[.,]/)
-	if (pos[1]+0 <= line+0 && line+0 <= pos[3]+0 && $3 > 0) hit=1
-} END {exit !hit}' "$profile" || {
-	echo 'math/big.Int.Add never published a GPU result' >&2; exit 1
+# Check the device first, so a missing or simulated driver is named as such.
+"$go" test -count=1 -tags cuda -v -run '^TestCUDADevice$' math/big || {
+	echo 'CUDA device check failed: no usable driver, or a simulated driver that is not hardware' >&2
+	exit 1
 }
-echo 'CUDA acceptance passed against the loaded driver, including native Int.Add dispatch.'
+
+run=$(IFS='|'; echo "${required[*]}")
+for warm in 0 1; do
+	out=$(GGC_CUDA_WARM=$warm "$go" test -count=1 -tags cuda -v -run "^($run)\$" math/big 2>&1) || {
+		printf '%s\n' "$out"
+		echo "CUDA acceptance failed (GGC_CUDA_WARM=$warm)" >&2
+		exit 1
+	}
+	printf '%s\n' "$out"
+	for t in "${required[@]}"; do
+		printf '%s\n' "$out" | grep -q "^--- PASS: $t (" || { echo "$t did not pass (GGC_CUDA_WARM=$warm)" >&2; exit 1; }
+	done
+done
+echo 'CUDA acceptance passed against the loaded hardware driver, cold and warm, including native Int.Add dispatch.'
