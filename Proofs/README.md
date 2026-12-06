@@ -5,10 +5,10 @@ bytes in `src/math/big/_gen/kernels`:
 
 * `Add`: an unrolled chain of `math/bits.Add32` on 1–32 little-endian
   `uint32` limbs (`add256.go`), compiled to a one-thread kernel.
-* `MulCols`, `Carry`, `MontMul`, `MontExp`, `MillerRabin`: one thread's work
-  of a parallel kernel, written in a three-address subset of Go (`uint32`
-  and `uint64` variables, one operator per statement, buffer loads and
-  stores, `if`, counted `for`).
+* `MulCols`, `Carry`, `MontMul`, `MontExp`, `MillerRabin`, `MontPow`: one
+  thread's work of a parallel kernel, written in a three-address subset of
+  Go (`uint32` and `uint64` variables, one operator per statement, buffer
+  loads and stores, `if`, counted `for`).
 
 The command runs Lean compilers whose semantics-preservation theorems are
 checked by the Lean kernel. The consumer is the build-tagged `math/big`
@@ -18,7 +18,9 @@ These are **correctness results and experiments, not speedups**. The
 hardware acceptance (`src/math/big/_gen/test-rtx.bash`) has passed on one
 GPU, an NVIDIA GeForce RTX 3060 Ti: every route published device-computed
 results, with cold and with warm sessions, so the driver accepted all six
-PTX files. `ptxas` was not run, and no GPU timing has been recorded here.
+PTX files. `montpow.ptx` (see [MontPow](#montpow-a-prototype)) is not one
+of them: no GPU driver has loaded it. `ptxas` was not run, and no GPU
+timing has been recorded here.
 The four-word
 `nat.add` route is the integration control and is on in a tagged build. The
 other routes (see [Experimental routes](#experimental-routes)) are off by
@@ -153,9 +155,9 @@ rendering of the registered kernel `NAME` and prints the rendering of its
 lowering. `Kern.VecAdd.launch` is a worked example carried through all
 three steps.
 
-**Arithmetic.** `Proofs/Arith` models each kernel body statement by
-statement as a Lean function on `BitVec 32` and `BitVec 64` and proves,
-under the kernels' documented bounds:
+**Arithmetic.** `Proofs/Arith` models the body of each kernel below
+statement by statement as a Lean function on `BitVec 32` and `BitVec 64`
+and proves, under the kernels' documented bounds:
 
 | Kernel | Endpoint | Statement |
 |---|---|---|
@@ -165,7 +167,7 @@ under the kernels' documented bounds:
 | MontExp | `Arith.Mont.Summary.montexp_endpoint` | For `x < m` and `R² mod m` as supplied: the result is `x^y mod m` |
 | MillerRabin | `Arith.Mont.Summary.millerrabin_endpoint` | The verdict equals `(*millerRabin).round` of `math/big/prime.go`, as transcribed, for odd `N ≥ 3` |
 
-**End to end, for all five kernels.** `Proofs/Kern/Kernels` proves, over the
+**End to end, for these five kernels.** `Proofs/Kern/Kernels` proves, over the
 syntax trees that the compiler compiles, that each thread's body runs
 without a bounds fault inside its footprint and computes what the model
 computes, and carries that through the launch theorem. Each statement is
@@ -204,13 +206,37 @@ launch geometry, the host carry pass of the scalar multiply route, the
 Montgomery constants, the product tree and its failure isolation), which
 is tested against the CPU paths; the memory model's assumption of aligned,
 non-wrapping, sequentially consistent cells; and acceptance of the PTX by
-`ptxas` or the driver. The pinned TensorLean parser accepts the five files;
-there is no TensorLean semantic bridge for them.
+`ptxas` or the driver. The pinned TensorLean parser accepts those five
+files; there is no TensorLean semantic bridge for them.
 
 Neither proof establishes refinement to NVIDIA hardware. The interpretation
 of rendered Go and PTX syntax, the Lean native compiler and host I/O,
 pointer packing, driver calls and scheduling, NVIDIA JIT and SASS execution,
 and the Go runtime remain trust boundaries.
+
+### MontPow, a prototype
+
+`MontPow` is a second kernel for `expBatch`, with the interface contract
+of `MontExp` and another layout and method: buffers interleaved by job, a
+fixed 4-bit window, and one merged multiply-reduce pass per limb. Exactly
+this holds for it:
+
+* It is a registered kernel, compiled by the same verified compiler from
+  its exact source (`montpow.go` to `montpow.ptx`), so `Kernel.preserved`,
+  `Kernel.launch`, `compileKern_sound`, `compileKern_complete` and
+  `checked_kern_pair` apply to it, and `verify.bash` checks its artifacts
+  like the others.
+* Its arithmetic is **tested, not proved**: against `math/big` in Go
+  (`montpow_test.go`, with the bounds and footprint its contract states)
+  and differentially through the host route on the simulated driver.
+  There is no model of it in `Proofs/Arith`, no end-to-end theorem in
+  `Proofs/Kern/Kernels`, and the launch hypotheses of `Kernel.launch` have
+  not been discharged for it.
+* It is not the default: `expBatch` runs it only when the package variable
+  `cudaExpMontPow` is set, which the cuda test binary does for
+  `GGC_CUDA_EXP_KERNEL=montpow`.
+* It is unmeasured: no GPU driver has loaded `montpow.ptx`, the hardware
+  acceptance does not cover it, and there is no timing of it.
 
 ## Experimental routes
 
@@ -225,7 +251,7 @@ builds.
 |---|---|---|
 | `nat.mul`, `nat.sqr` (1024 Words and up) | One product, a thread per column; carries on the host or on the device | MulCols, Carry |
 | `mulBatch`; `mulPairsBatch` | Many full products; `(a·b)·(c·d)` with the inner products kept on the device | MulCols, Carry |
-| `expBatch` | `x^y mod m` for odd `m`, `0 ≤ x < m`, `y > 0`, up to 4096 bits, a thread per item | MontExp |
+| `expBatch` | `x^y mod m` for odd `m`, `0 ≤ x < m`, `y > 0`, up to 4096 bits, a thread per item | MontExp (MontPow if selected) |
 | `probablyPrimeBatch` | Miller-Rabin rounds of the filter survivors, a thread per (candidate, base); filters and Lucas on the CPU | MillerRabin |
 | `modInverseBatch` | Product tree under a common odd modulus kept on the device; one inversion on the CPU; non-units isolated by gcd | MontMul |
 
@@ -243,12 +269,12 @@ These tests fail in this fork and have not been weakened:
   `[C embed runtime/cgo]`, even with the backend disabled, because that test
   scans imports without selecting build tags. The tagged backend
   deliberately departs from upstream's dependency policy for `math/big`.
-* `go test internal/copyright` reports the six kernel sources in
+* `go test internal/copyright` reports the seven kernel sources in
   `math/big/_gen/kernels` (`add256.go`, `mulcols.go`, `carry.go`,
-  `montmul.go`, `montexp.go`, `millerrabin.go`), whose bytes are fixed by
-  the recognizer, and `math/big/nat_cuda_linux_amd64.go`, which carries the
-  hellojensen attribution (`src/math/big/LICENSE.hellojensen`) instead of a
-  Go Authors header.
+  `montmul.go`, `montexp.go`, `millerrabin.go`, `montpow.go`), whose bytes
+  are fixed by the recognizer, and `math/big/nat_cuda_linux_amd64.go`,
+  which carries the hellojensen attribution
+  (`src/math/big/LICENSE.hellojensen`) instead of a Go Authors header.
 
 `all.bash` is therefore not green. Release archives built by `cmd/distpack`
 keep only the standard tools, so they do not contain `gompile-verified`.
