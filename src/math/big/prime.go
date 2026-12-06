@@ -36,8 +36,23 @@ func (x *Int) ProbablyPrime(n int) bool {
 	if n < 0 {
 		panic("negative n for ProbablyPrime")
 	}
+	if prime, done := x.probablyPrimeFilter(); done {
+		return prime
+	}
+
+	stk := getStack()
+	defer stk.free()
+	return x.abs.probablyPrimeMillerRabin(stk, n+1, true) && x.abs.probablyPrimeLucas(stk)
+}
+
+// probablyPrimeFilter applies the cheap checks of [Int.ProbablyPrime]:
+// sign, small values, evenness and trial division by small primes.
+// If done is true, prime is the result of ProbablyPrime for any n;
+// otherwise x is odd, at least 64, and must be decided by the
+// Miller-Rabin and Lucas tests.
+func (x *Int) probablyPrimeFilter() (prime, done bool) {
 	if x.neg || len(x.abs) == 0 {
-		return false
+		return false, true
 	}
 
 	// primeBitMask records the primes < 64.
@@ -47,11 +62,11 @@ func (x *Int) ProbablyPrime(n int) bool {
 
 	w := x.abs[0]
 	if len(x.abs) == 1 && w < 64 {
-		return primeBitMask&(1<<w) != 0
+		return primeBitMask&(1<<w) != 0, true
 	}
 
 	if w&1 == 0 {
-		return false // x is even
+		return false, true // x is even
 	}
 
 	const primesA = 3 * 5 * 7 * 11 * 13 * 17 * 19 * 23 * 37
@@ -72,12 +87,9 @@ func (x *Int) ProbablyPrime(n int) bool {
 
 	if rA%3 == 0 || rA%5 == 0 || rA%7 == 0 || rA%11 == 0 || rA%13 == 0 || rA%17 == 0 || rA%19 == 0 || rA%23 == 0 || rA%37 == 0 ||
 		rB%29 == 0 || rB%31 == 0 || rB%41 == 0 || rB%43 == 0 || rB%47 == 0 || rB%53 == 0 {
-		return false
+		return false, true
 	}
-
-	stk := getStack()
-	defer stk.free()
-	return x.abs.probablyPrimeMillerRabin(stk, n+1, true) && x.abs.probablyPrimeLucas(stk)
+	return false, false
 }
 
 // probablyPrimeMillerRabin reports whether n passes reps rounds of the
@@ -86,43 +98,71 @@ func (x *Int) ProbablyPrime(n int) bool {
 // See Handbook of Applied Cryptography, p. 139, Algorithm 4.24.
 // The number n is known to be non-zero.
 func (n nat) probablyPrimeMillerRabin(stk *stack, reps int, force2 bool) bool {
+	mr := n.millerRabinSetup()
+	bases := mr.newBases()
+	var x nat
+	for i := 0; i < reps; i++ {
+		x = bases.next(x, i == reps-1 && force2)
+		if !mr.round(stk, x) {
+			return false
+		}
+	}
+	return true
+}
+
+// millerRabin holds what the Miller-Rabin rounds for n share.
+type millerRabin struct {
+	n, nm1, q nat // nm1 = n-1 = q << k
+	k         uint
+	y, quo    nat // scratch for round
+}
+
+// millerRabinSetup returns the Miller-Rabin data for n > 2.
+func (n nat) millerRabinSetup() millerRabin {
 	nm1 := nat(nil).sub(n, natOne)
 	// determine q, k such that nm1 = q << k
 	k := nm1.trailingZeroBits()
 	q := nat(nil).rsh(nm1, k)
+	return millerRabin{n: n, nm1: nm1, q: q, k: k}
+}
 
-	nm3 := nat(nil).sub(nm1, natTwo)
-	rand := rand.New(rand.NewSource(int64(n[0])))
+// millerRabinBases generates the bases of probablyPrimeMillerRabin in order.
+type millerRabinBases struct {
+	nm3    nat
+	nm3Len int
+	rand   rand.Rand // a value, so that it can stay on the stack
+}
 
-	var x, y, quotient nat
-	nm3Len := nm3.bitLen()
+// newBases returns the base generator for mr.n, seeded from its low word.
+func (mr *millerRabin) newBases() millerRabinBases {
+	nm3 := nat(nil).sub(mr.nm1, natTwo)
+	return millerRabinBases{nm3, nm3.bitLen(), *rand.New(rand.NewSource(int64(mr.n[0])))}
+}
 
-NextRandom:
-	for i := 0; i < reps; i++ {
-		if i == reps-1 && force2 {
-			x = x.set(natTwo)
-		} else {
-			x = x.random(rand, nm3, nm3Len)
-			x = x.add(x, natTwo)
-		}
-		y = y.expNN(stk, x, q, n, false)
-		if y.cmp(natOne) == 0 || y.cmp(nm1) == 0 {
-			continue
-		}
-		for j := uint(1); j < k; j++ {
-			y = y.sqr(stk, y)
-			quotient, y = quotient.div(stk, y, y, n)
-			if y.cmp(nm1) == 0 {
-				continue NextRandom
-			}
-			if y.cmp(natOne) == 0 {
-				return false
-			}
-		}
-		return false
+// next sets x to the next base and returns x: 2 if force2 is true
+// (consuming no randomness), and otherwise a pseudo-random base in [2, n-2].
+func (g *millerRabinBases) next(x nat, force2 bool) nat {
+	if force2 {
+		return x.set(natTwo)
 	}
+	x = x.random(&g.rand, g.nm3, g.nm3Len)
+	return x.add(x, natTwo)
+}
 
-	return true
+// round reports whether mr.n passes the Miller-Rabin round with base x.
+func (mr *millerRabin) round(stk *stack, x nat) bool {
+	y := mr.y.expNN(stk, x, mr.q, mr.n, false)
+	pass := y.cmp(natOne) == 0 || y.cmp(mr.nm1) == 0
+	for j := uint(1); j < mr.k && !pass; j++ {
+		y = y.sqr(stk, y)
+		mr.quo, y = mr.quo.div(stk, y, y, mr.n)
+		if y.cmp(natOne) == 0 {
+			break // nontrivial square root of 1
+		}
+		pass = y.cmp(mr.nm1) == 0
+	}
+	mr.y = y
+	return pass
 }
 
 // probablyPrimeLucas reports whether n passes the "almost extra strong" Lucas probable prime test,

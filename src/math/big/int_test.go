@@ -1999,6 +1999,38 @@ func BenchmarkIntSqr(b *testing.B) {
 	}
 }
 
+// BenchmarkIntMul measures Int.Mul on huge operands: balanced independent
+// operands (mul), z.Mul(x, x) (sqr, selected by pointer identity), an
+// unbalanced product, and a huge-by-one-Word control.
+func BenchmarkIntMul(b *testing.B) {
+	r := rand.New(rand.NewSource(1))
+	rnd := func(bits int) *Int {
+		x := new(Int).Rand(r, new(Int).Lsh(intOne, uint(bits-1)))
+		return x.SetBit(x, bits-1, 1)
+	}
+	run := func(name string, x, y *Int) {
+		b.Run(name, func(b *testing.B) {
+			var z Int
+			b.ReportAllocs()
+			for b.Loop() {
+				z.Mul(x, y)
+			}
+		})
+	}
+	for _, bits := range []int{1 << 12, 1 << 14, 1 << 16, 1 << 18, 1 << 20, 1 << 22} {
+		if isRaceBuilder && bits > 1<<16 {
+			continue
+		}
+		x, y := rnd(bits), rnd(bits)
+		run(fmt.Sprintf("mul/bits=%d", bits), x, y)
+		run(fmt.Sprintf("sqr/bits=%d", bits), x, x)
+	}
+	if !isRaceBuilder {
+		run("unbalanced/bits=4194304x262144", rnd(1<<22), rnd(1<<18))
+		run("by1word/bits=4194304", rnd(1<<22), rnd(_W))
+	}
+}
+
 func benchmarkDiv(b *testing.B, aSize, bSize int) {
 	var r = rand.New(rand.NewSource(1234))
 	aa := randInt(r, uint(aSize))

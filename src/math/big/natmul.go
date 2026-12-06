@@ -11,15 +11,17 @@ package big
 // is used.
 var karatsubaThreshold = 40 // see calibrate_test.go
 
-// mul sets z = x*y, using stk for temporary storage.
-// The caller may pass stk == nil to request that mul obtain and release one itself.
-func (z nat) mul(stk *stack, x, y nat) nat {
+// mulCPU is the portable implementation of mul: it sets z = x*y,
+// using stk for temporary storage.
+// The caller may pass stk == nil to request that mulCPU obtain and release one itself.
+// It and its helpers never re-enter the build-selected mul or sqr.
+func (z nat) mulCPU(stk *stack, x, y nat) nat {
 	m := len(x)
 	n := len(y)
 
 	switch {
 	case m < n:
-		return z.mul(stk, y, x)
+		return z.mulCPU(stk, y, x)
 	case m == 0 || n == 0:
 		return z[:0]
 	case n == 1:
@@ -54,7 +56,7 @@ func (z nat) mul(stk *stack, x, y nat) nat {
 		defer stk.restore(stk.save())
 		t := stk.nat(2 * n)
 		for i := n; i < m; i += n {
-			t = t.mul(stk, x[i:min(i+n, len(x))], y)
+			t = t.mulCPU(stk, x[i:min(i+n, len(x))], y)
 			addTo(z[i:], t)
 		}
 	}
@@ -68,9 +70,11 @@ func (z nat) mul(stk *stack, x, y nat) nat {
 var basicSqrThreshold = 12     // see calibrate_test.go
 var karatsubaSqrThreshold = 80 // see calibrate_test.go
 
-// sqr sets z = x*x, using stk for temporary storage.
-// The caller may pass stk == nil to request that sqr obtain and release one itself.
-func (z nat) sqr(stk *stack, x nat) nat {
+// sqrCPU is the portable implementation of sqr: it sets z = x*x,
+// using stk for temporary storage.
+// The caller may pass stk == nil to request that sqrCPU obtain and release one itself.
+// It and its helpers never re-enter the build-selected mul or sqr.
+func (z nat) sqrCPU(stk *stack, x nat) nat {
 	n := len(x)
 	switch {
 	case n == 0:
@@ -104,6 +108,18 @@ func (z nat) sqr(stk *stack, x nat) nat {
 
 	karatsubaSqr(stk, z, x)
 	return z.norm()
+}
+
+// mulCPU is like [Int.mul] but calls mulCPU or sqrCPU directly,
+// for use on the CPU path and by the CPU batch implementations.
+func (z *Int) mulCPU(stk *stack, x, y *Int) {
+	if x == y {
+		z.abs = z.abs.sqrCPU(stk, x.abs)
+		z.neg = false
+		return
+	}
+	z.abs = z.abs.mulCPU(stk, x.abs, y.abs)
+	z.neg = len(z.abs) > 0 && x.neg != y.neg // 0 has no sign
 }
 
 // basicSqr sets z = x*x and is asymptotically faster than basicMul
@@ -207,11 +223,11 @@ func karatsuba(stk *stack, z, x, y nat) {
 
 	tx.Sub(x0, x1)
 	ty.Sub(y1, y0)
-	z1.mul(stk, tx, ty)
+	z1.mulCPU(stk, tx, ty)
 
 	clear(z)
-	z0.mul(stk, x0, y0)
-	z2.mul(stk, x1, y1)
+	z0.mulCPU(stk, x0, y0)
+	z2.mulCPU(stk, x1, y1)
 	z1.Add(z1, z0)
 	z1.Add(z1, z2)
 	addTo(z[n2:], z1.abs)
@@ -224,11 +240,11 @@ func karatsuba(stk *stack, z, x, y nat) {
 		if z.cmp(zz) != 0 {
 			// All the temps were aliased to z and gone. Recompute.
 			z0 = new(Int)
-			z0.mul(stk, x0, y0)
+			z0.mulCPU(stk, x0, y0)
 			tx = new(Int).Sub(x1, x0)
 			ty = new(Int).Sub(y0, y1)
 			z2 = new(Int)
-			z2.mul(stk, x1, y1)
+			z2.mulCPU(stk, x1, y1)
 			print("karatsuba wrong\n")
 			trace("x ", &Int{abs: x})
 			trace("y ", &Int{abs: y})
@@ -293,12 +309,12 @@ func karatsubaSqr(stk *stack, z, x nat) {
 	tx := &Int{abs: z[0:n2]}
 
 	tx.Sub(x0, x1)
-	z1.abs = z1.abs.sqr(stk, tx.abs)
+	z1.abs = z1.abs.sqrCPU(stk, tx.abs)
 	z1.neg = true
 
 	clear(z)
-	z0.abs = z0.abs.sqr(stk, x0.abs)
-	z2.abs = z2.abs.sqr(stk, x1.abs)
+	z0.abs = z0.abs.sqrCPU(stk, x0.abs)
+	z2.abs = z2.abs.sqrCPU(stk, x1.abs)
 	z1.Add(z1, z0)
 	z1.Add(z1, z2)
 	addTo(z[n2:], z1.abs)
