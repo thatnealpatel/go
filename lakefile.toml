@@ -1,0 +1,14 @@
+name = "proofs"
+version = "0.1.0"
+defaultTargets = ["Proofs", "checkptx", "gompile-verified"]
+
+[[lean_lib]]
+name = "Proofs"
+
+[[lean_exe]]
+name = "checkptx"
+root = "Proofs.CheckPtx"
+
+[[lean_exe]]
+name = "gompile-verified"
+root = "Proofs.GompileVerified"
