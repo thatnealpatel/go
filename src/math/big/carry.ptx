@@ -1,0 +1,94 @@
+.version 7.1
+.target sm_86
+.address_size 64
+.visible .entry carry(
+.param .u64 z,
+.param .u64 c,
+.param .u32 nx,
+.param .u32 ny,
+.param .u32 jobs
+)
+{
+.reg .u64 %b0, %b1, %d0, %d1, %d2, %d3, %d4, %a;
+.reg .u32 %r0, %r1, %r2, %r3, %r4, %r5, %r6, %r7, %r8, %r9, %r10, %r11, %t;
+.reg .pred %p0;
+mov.u32 %r0, %ctaid.x;
+mov.u32 %t, %ntid.x;
+mul.lo.u32 %r0, %r0, %t;
+mov.u32 %t, %tid.x;
+add.u32 %r0, %r0, %t;
+mov.u32 %r1, %ctaid.y;
+ld.param.u64 %b0, [z];
+ld.param.u64 %b1, [c];
+ld.param.u32 %r2, [nx];
+ld.param.u32 %r3, [ny];
+ld.param.u32 %r4, [jobs];
+mov.u32 %r5, 0;
+mov.u32 %r6, 0;
+mov.u32 %r7, 0;
+mov.u32 %r8, 0;
+mov.u32 %r9, 0;
+mov.u32 %r10, 0;
+mov.u64 %d0, 0;
+mov.u64 %d1, 0;
+mov.u64 %d2, 0;
+mov.u64 %d3, 0;
+mov.u64 %d4, 0;
+add.u32 %r5, %r2, %r3;
+sub.u32 %r6, %r5, 1;
+setp.eq.u32 %p0, %r1, 0;
+@!%p0 bra L0;
+setp.lt.u32 %p0, %r0, %r4;
+@!%p0 bra L1;
+mul.lo.u32 %r7, %r0, %r6;
+mul.lo.u32 %r7, %r7, 3;
+mul.lo.u32 %r8, %r0, %r5;
+add.u32 %r9, %r8, %r6;
+mov.u32 %r11, %r8;
+bra L3;
+L2:
+cvt.u64.u32 %a, %r7;
+shl.b64 %a, %a, 2;
+add.u64 %a, %a, %b1;
+ld.global.u32 %r10, [%a];
+cvt.u64.u32 %d0, %r10;
+add.u32 %r7, %r7, 1;
+cvt.u64.u32 %a, %r7;
+shl.b64 %a, %a, 2;
+add.u64 %a, %a, %b1;
+ld.global.u32 %r10, [%a];
+cvt.u64.u32 %d1, %r10;
+add.u32 %r7, %r7, 1;
+cvt.u64.u32 %a, %r7;
+shl.b64 %a, %a, 2;
+add.u64 %a, %a, %b1;
+ld.global.u32 %r10, [%a];
+cvt.u64.u32 %d2, %r10;
+add.u32 %r7, %r7, 1;
+and.b64 %d3, %d4, 4294967295;
+add.u64 %d0, %d0, %d3;
+cvt.u32.u64 %r10, %d0;
+cvt.u64.u32 %a, %r11;
+shl.b64 %a, %a, 2;
+add.u64 %a, %a, %b0;
+st.global.u32 [%a], %r10;
+shr.u64 %d3, %d4, 32;
+add.u64 %d1, %d1, %d3;
+shr.u64 %d3, %d0, 32;
+add.u64 %d1, %d1, %d3;
+shl.b64 %d2, %d2, 32;
+add.u64 %d4, %d1, %d2;
+add.u32 %r11, %r11, 1;
+L3:
+setp.lt.u32 %p0, %r11, %r9;
+@%p0 bra L2;
+cvt.u32.u64 %r10, %d4;
+cvt.u64.u32 %a, %r9;
+shl.b64 %a, %a, 2;
+add.u64 %a, %a, %b0;
+st.global.u32 [%a], %r10;
+L1:
+mov.u32 %t, 0;
+L0:
+ret;
+}
