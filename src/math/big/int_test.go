@@ -2012,8 +2012,23 @@ func BenchmarkIntMul(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			var z Int
 			b.ReportAllocs()
+			dt := &batchDeviceTime
+			k0, c0, p0 := dt.kernel.Load(), dt.copy.Load(), dt.pack.Load()
 			for b.Loop() {
 				z.Mul(x, y)
+			}
+			// Device stage times (cuda build only), within ns/op.
+			for _, m := range []struct {
+				ns   int64
+				unit string
+			}{
+				{dt.kernel.Load() - k0, "kernel-ns/op"},
+				{dt.copy.Load() - c0, "copy-ns/op"},
+				{dt.pack.Load() - p0, "pack-ns/op"},
+			} {
+				if m.ns != 0 {
+					b.ReportMetric(float64(m.ns)/float64(b.N), m.unit)
+				}
 			}
 		})
 	}

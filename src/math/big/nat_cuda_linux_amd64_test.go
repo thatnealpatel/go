@@ -36,6 +36,19 @@ func cudaTestMain(m *testing.M) int {
 		cudaMulEnabled = true
 		cudaBatchEnabled = true
 	}
+	if os.Getenv("GGC_CUDA_SIMULATOR") == "1" {
+		// The simulator runs one PTX thread at a time, and MulCols does
+		// quadratic work: cap the scalar route at the products that the
+		// mul device tests make (2*cudaMulMinWords+8 Words), so that the
+		// whole package runs on it in minutes.
+		cudaMulMaxWords = 2*cudaMulMinWords + 8
+		// A modular thread costs O(n^3) simulated steps for n limbs: a
+		// full 256-bit exponentiation or Miller-Rabin round takes about
+		// 10 ms, a 512-bit one 0.2 s and a 2048-bit one over the default
+		// CUDASIM_MAX_STEPS. The modular device routes take at most 256
+		// bits there; larger items stay on the CPU.
+		expBatchMaxBits = 256
+	}
 	if os.Getenv("GGC_CUDA_WARM") != "1" {
 		return m.Run()
 	}
@@ -428,5 +441,38 @@ func TestCUDASessionFault(t *testing.T) {
 	}
 	if err := s.close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A route reached from inside a session must fall back to the CPU: with a
+// warm session it would otherwise wait for the session that is running it.
+func TestCUDASessionReentry(t *testing.T) {
+	requireCUDA(t)
+	x := new(Int).Lsh(NewInt(1), 256)
+	x.Sub(x, NewInt(1)) // four Words: Int.Add would use the device
+	want := new(Int).Lsh(x, 1)
+	var nested error
+	sum := new(Int)
+	before := cudaAddRoute.published.Load()
+	err := cudaRun(func(*cudaWorker) error {
+		nested = cudaRun(func(*cudaWorker) error { return nil })
+		sum.Add(x, x)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(nested, errCUDAReentrant) {
+		t.Errorf("nested cudaRun = %v; want %v", nested, errCUDAReentrant)
+	}
+	if sum.Cmp(want) != 0 {
+		t.Errorf("Int.Add inside a session = %x; want %x", sum, want)
+	}
+	if n := cudaAddRoute.published.Load() - before; n != 0 {
+		t.Errorf("Int.Add inside a session published %d device sums; want 0", n)
+	}
+	// The thread is released with the session.
+	if err := cudaRun(func(*cudaWorker) error { return nil }); err != nil {
+		t.Errorf("cudaRun after the session = %v", err)
 	}
 }

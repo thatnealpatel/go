@@ -18,6 +18,7 @@ import (
 	"runtime/cgo"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"unsafe"
 )
 
@@ -70,6 +71,7 @@ var (
 	errCUDAContextInUse   = errors.New("math/big: CUDA worker thread already has a current context")
 	errCUDASessionClosed  = errors.New("math/big: CUDA session is closed")
 	errCUDASessionStopped = errors.New("math/big: CUDA session stopped after a driver error")
+	errCUDAReentrant      = errors.New("math/big: CUDA route used from a CUDA session's thread")
 )
 
 // newContext creates a private context on device 0 and makes it current
@@ -135,11 +137,24 @@ type cudaSession struct {
 // code never sets it: by default each call uses a cold session.
 var cudaWarm atomic.Pointer[cudaSession]
 
+// cudaWorkerThreads holds the thread IDs of the session workers. A worker
+// is locked to its thread while it has a context, so a thread ID in this
+// set identifies code running inside a function passed to cudaRun.
+var cudaWorkerThreads sync.Map // int -> struct{}
+
 // cudaRun runs f on a device session: the warm one if it is held, or else
 // a cold one that is closed, destroying its context, before cudaRun
 // returns. Any error, including a cleanup failure, is reported: the caller
 // must then discard device results and use the CPU.
+//
+// Arithmetic done by f itself must stay on the CPU: a route reached from
+// f would wait for the warm session that is running f, or open a second
+// context for one small operation. cudaRun reports errCUDAReentrant
+// instead.
 func cudaRun(f func(*cudaWorker) error) error {
+	if _, ok := cudaWorkerThreads.Load(syscall.Gettid()); ok {
+		return errCUDAReentrant
+	}
 	if s := cudaWarm.Load(); s != nil {
 		return s.run(f)
 	}
@@ -176,10 +191,15 @@ func (s *cudaSession) serve(started chan<- error) {
 		return
 	}
 	s.w.ctx = ctx
+	// newContext locked this goroutine to its thread.
+	tid := syscall.Gettid()
+	cudaWorkerThreads.Store(tid, struct{}{})
 	started <- nil
 	for f := range s.work {
 		f()
 	}
+	// destroyContext releases the thread to other goroutines.
+	cudaWorkerThreads.Delete(tid)
 	s.done <- s.w.d.destroyContext(ctx)
 }
 

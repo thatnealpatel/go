@@ -8,10 +8,10 @@ package big
 
 // The cuda build's scalar multiplication route and batch entries.
 //
-// No device code is wired in yet: every *Device function below is a staging
-// point that reports false, so each entry computes on the CPU. A device
-// implementation must leave its outputs and inputs untouched unless it
-// reports true, so that the CPU can still compute the result.
+// Each *Device function is a staging point: it leaves its outputs and
+// inputs untouched unless it reports success, so that the CPU can still
+// compute the result. The routes are experiments: both gates are off by
+// default, because no crossover against the CPU has been measured.
 
 // cudaBatchEnabled enables the device stages of the batch entries.
 var cudaBatchEnabled = false

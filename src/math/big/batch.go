@@ -21,10 +21,21 @@
 package big
 
 import (
+	"errors"
 	"runtime"
 	"sync"
 	"sync/atomic"
 )
+
+// batchDeviceTime accumulates, in nanoseconds, where the device stages of
+// the batch entries spend their time: kernel is launch through synchronize,
+// copy is host-device transfers, and pack is building device records on
+// the host (including per-modulus Montgomery constants) and unpacking
+// results. Only the cuda build adds to it, timing launches and transfers,
+// not items; the batch benchmarks report it per operation when it is not
+// zero. Session setup and CPU stages are in none of them, so host-to-host
+// time minus these is the remaining overhead.
+var batchDeviceTime struct{ kernel, copy, pack atomic.Int64 }
 
 // checkBatch panics unless every slice in s has length n.
 func checkBatch(n int, s ...[]*Int) {
@@ -99,8 +110,11 @@ func mulPairsBatchCPU(z, a, b, c, d []*Int) {
 }
 
 // expBatchMaxBits bounds the bit lengths of the modulus and the exponent
-// of the items a device route of expBatch takes.
-const expBatchMaxBits = 4096
+// of the items a device route of expBatch takes (and, in the cuda build,
+// of the Miller-Rabin candidates and inversion moduli that the device
+// routes take). It is a variable only so that the simulated-driver test
+// run can lower it; nothing else changes it.
+var expBatchMaxBits = 4096
 
 // expBatchEligible reports whether z.Exp(x, y, m) is in the domain a device
 // route of expBatch takes: an odd modulus m > 1, an exponent y > 0, a base
@@ -272,28 +286,26 @@ func modMulBatchCPU(a, b []nat, m nat) []nat {
 	return d
 }
 
-// modInverseOrNil returns the inverse of a modulo m > 1, or nil if there is none.
-func modInverseOrNil(a, m nat) nat {
-	if inv := new(Int).ModInverse(&Int{abs: a}, &Int{abs: m}); inv != nil {
-		return inv.abs
-	}
-	return nil
-}
-
 // modInverseBatchTree computes modInverseBatch with a product tree: one
 // inversion of the product of all items, then a backward pass down the
 // tree. modMul computes the modular products of one tree level as one
-// batch (see modMulBatchCPU); every other step runs on the CPU.
-//
-// A node is a unit modulo |n| exactly when all of its leaves are. When a
-// node is not a unit, its children are inverted on their own (the right
-// child only if the left one is a unit, as then it cannot be), so that
-// failures are isolated down to the leaves and every other item still gets
-// its inverse from the tree. Each non-unit item costs up to two extra
-// ModInverse calls per tree level.
+// batch (see modMulBatchCPU); every other step runs on the CPU. Failures
+// are isolated as described at modTree.unitSeeds, so that every item that
+// has an inverse still gets it from the tree.
 //
 // For n = 0 and n = ±1 it calls ModInverse for each item.
 func modInverseBatchTree(z, g []*Int, n *Int, modMul func(a, b []nat, m nat) []nat) []bool {
+	return modInverseBatchLeaves(z, g, n, func(leaves []nat, m nat) []nat {
+		return modInverseTree(leaves, m, modMul)
+	})
+}
+
+// modInverseBatchLeaves computes modInverseBatch for |n| > 1 by calling
+// invert once with the nonzero residues g[i] mod |n| (the leaves, in item
+// order) and m = |n|, if there are any; invert must return the inverse
+// modulo m of each leaf, or nil where there is none, and must not modify
+// the leaves. For n = 0 and n = ±1 it calls ModInverse for each item.
+func modInverseBatchLeaves(z, g []*Int, n *Int, invert func(leaves []nat, m nat) []nat) []bool {
 	checkBatch(len(z), g)
 	m := n.abs
 	if m.cmp(natOne) <= 0 {
@@ -321,61 +333,7 @@ func modInverseBatchTree(z, g []*Int, n *Int, modMul func(a, b []nat, m nat) []n
 	if len(leaves) == 0 {
 		return ok
 	}
-
-	// Product tree, bottom up: levels[l+1][j] = levels[l][2j] * levels[l][2j+1]
-	// mod |n|; an odd last node is carried up unchanged.
-	levels := [][]nat{leaves}
-	for cur := leaves; len(cur) > 1; {
-		h := len(cur) / 2
-		a, b := make([]nat, h), make([]nat, h)
-		for j := range h {
-			a[j], b[j] = cur[2*j], cur[2*j+1]
-		}
-		next := modMul(a, b, m)
-		if len(cur)%2 == 1 {
-			next = append(next, cur[len(cur)-1])
-		}
-		levels = append(levels, next)
-		cur = next
-	}
-
-	// Backward pass, top down. inv[j] is the inverse of node j of the
-	// current level, or nil if that node is not a unit.
-	inv := []nat{modInverseOrNil(levels[len(levels)-1][0], m)}
-	for l := len(levels) - 1; l > 0; l-- {
-		cur, child := levels[l], levels[l-1]
-		next := make([]nat, len(child))
-		// One batch: inv(left) = inv(node)*right, inv(right) = inv(node)*left.
-		var a, b []nat
-		var dst []int
-		for j := range cur {
-			c := 2 * j
-			switch {
-			case c+1 == len(child):
-				next[c] = inv[j] // carried
-			case inv[j] != nil:
-				a = append(a, inv[j], inv[j])
-				b = append(b, child[c+1], child[c])
-				dst = append(dst, c, c+1)
-			}
-		}
-		if len(a) > 0 {
-			for k, d := range modMul(a, b, m) {
-				next[dst[k]] = d
-			}
-		}
-		// Isolate failures below the nodes that are not units.
-		for j := range cur {
-			if c := 2 * j; inv[j] == nil && c+1 < len(child) {
-				next[c] = modInverseOrNil(child[c], m)
-				if next[c] == nil {
-					next[c+1] = modInverseOrNil(child[c+1], m)
-				}
-			}
-		}
-		inv = next
-	}
-
+	inv := invert(leaves, m)
 	for k, i := range idx {
 		if inv[k] != nil {
 			t[i].abs, ok[i] = inv[k], true
@@ -383,6 +341,231 @@ func modInverseBatchTree(z, g []*Int, n *Int, modMul func(a, b []nat, m nat) []n
 	}
 	commitBatch(z, t, ok)
 	return ok
+}
+
+// modInverseTree returns the inverses modulo m > 1 of the nonzero leaves
+// (nil where there is none) by the product tree of modInverseBatchTree.
+func modInverseTree(leaves []nat, m nat, modMul func(a, b []nat, m nat) []nat) []nat {
+	stk := getStack()
+	defer stk.free()
+	t := newModTree(len(leaves))
+	L := len(leaves)
+
+	// Products, bottom up, one batch per level.
+	prod := make([]nat, L+len(t.kids))
+	copy(prod, leaves)
+	for _, lv := range t.levels {
+		a, b := make([]nat, len(lv)), make([]nat, len(lv))
+		for k, v := range lv {
+			c := t.kids[v-L]
+			a[k], b[k] = prod[c[0]], prod[c[1]]
+		}
+		for k, d := range modMul(a, b, m) {
+			prod[lv[k]] = d
+		}
+	}
+
+	// Inverses, top down from the seeds, one batch per level:
+	// inv(left) = inv(node)*right, inv(right) = inv(node)*left.
+	inv := make([]nat, len(prod))
+	seeds, seedInv, err := t.unitSeeds(stk, prod[t.root], m, modGCDInt, func() ([]nat, error) { return prod, nil })
+	if err != nil {
+		panic(err)
+	}
+	for k, v := range seeds {
+		inv[v] = seedInv[k]
+	}
+	for l := len(t.levels) - 1; l >= 0; l-- {
+		var a, b []nat
+		var dst []int
+		for _, v := range t.levels[l] {
+			if c := t.kids[v-L]; inv[v] != nil {
+				a = append(a, inv[v], inv[v])
+				b = append(b, prod[c[1]], prod[c[0]])
+				dst = append(dst, c[0], c[1])
+			}
+		}
+		if len(a) > 0 {
+			for k, d := range modMul(a, b, m) {
+				inv[dst[k]] = d
+			}
+		}
+	}
+	return inv[:L]
+}
+
+// A modTree is the shape of the product tree of modInverseTree over L
+// leaves: leaf i is node i, and inner node L+k has the children kids[k];
+// levels[l] lists the inner nodes made at step l, which pairs adjacent
+// nodes of the previous step and carries an odd last node up unchanged.
+// The device route of modInverseBatch builds the same tree.
+type modTree struct {
+	kids   [][2]int
+	levels [][]int
+	root   int
+}
+
+func newModTree(L int) *modTree {
+	t := new(modTree)
+	cur := make([]int, L)
+	for i := range cur {
+		cur[i] = i
+	}
+	for len(cur) > 1 {
+		var next, made []int
+		for j := 0; j+1 < len(cur); j += 2 {
+			v := L + len(t.kids)
+			t.kids = append(t.kids, [2]int{cur[j], cur[j+1]})
+			next, made = append(next, v), append(made, v)
+		}
+		if len(cur)%2 == 1 {
+			next = append(next, cur[len(cur)-1])
+		}
+		t.levels, cur = append(t.levels, made), next
+	}
+	t.root = cur[0]
+	return t
+}
+
+// unitSeeds returns the roots of the maximal subtrees of t whose products
+// are units modulo m > 1 and the inverses of those products, given the root
+// product and, only if that is not a unit, all node products from prods
+// (prods()[v] < m is the product of node v, a leaf if v < L).
+//
+// A node is a unit exactly when all of its leaves are. If the root product
+// P is not a unit, let g = gcd(P, m) > 1: a node x is a unit exactly when
+// gcd(x mod g, g) = 1, because a prime that divides m and x divides P, so
+// g. Descending from the root, below each node that is not a unit it tests
+// the left child, and the right child only if the left one is not a unit
+// (otherwise the right one cannot be), and descends into every child that
+// is not a unit. The k seeds found are inverted together: prefix products,
+// one inversion and a backward pass, about 3k modular products. For f
+// non-unit leaves that is O(f log(L/f)) reductions and gcds modulo g, which
+// are cheap when g is small, and k = O(f log(L/f)).
+//
+// gcd computes gcds and inverses (modGCDInt, or natEuclid inside a device
+// session). The products and divisions use mulCPU and div only.
+func (t *modTree) unitSeeds(stk *stack, root, m nat, gcd modGCD, prods func() ([]nat, error)) (seeds []int, inv []nat, err error) {
+	g, x := gcd(stk, root, m, true)
+	if x != nil {
+		return []int{t.root}, []nat{x}, nil
+	}
+	prod, err := prods()
+	if err != nil {
+		return nil, nil, err
+	}
+	L := len(prod) - len(t.kids)
+	var q, r nat
+	unit := func(v int) bool {
+		q, r = q.div(stk, r, prod[v], g)
+		d, _ := gcd(stk, r, g, false)
+		return len(d) == 1 && d[0] == 1
+	}
+	// isolate descends below node v, which is not a unit.
+	var isolate func(v int)
+	isolate = func(v int) {
+		if v < L {
+			return
+		}
+		c := t.kids[v-L]
+		if unit(c[0]) {
+			seeds = append(seeds, c[0])
+		} else {
+			isolate(c[0])
+			if unit(c[1]) {
+				seeds = append(seeds, c[1])
+				return
+			}
+		}
+		isolate(c[1])
+	}
+	isolate(t.root)
+	if len(seeds) == 0 {
+		return nil, nil, nil
+	}
+
+	var t2 nat
+	mulMod := func(a, b nat) nat {
+		var d nat
+		t2 = t2.mulCPU(stk, a, b)
+		q, d = q.div(stk, nil, t2, m)
+		return d
+	}
+	pre := make([]nat, len(seeds)) // pre[k] = product of seeds 0..k
+	pre[0] = prod[seeds[0]]
+	for k := 1; k < len(seeds); k++ {
+		pre[k] = mulMod(pre[k-1], prod[seeds[k]])
+	}
+	if _, x = gcd(stk, pre[len(seeds)-1], m, true); x == nil {
+		return nil, nil, errNotUnit // only if prods were wrong
+	}
+	inv = make([]nat, len(seeds))
+	for k := len(seeds) - 1; k > 0; k-- {
+		inv[k] = mulMod(x, pre[k-1])
+		x = mulMod(x, prod[seeds[k]])
+	}
+	inv[0] = x
+	return seeds, inv, nil
+}
+
+var errNotUnit = errors.New("math/big: a product of units is not a unit")
+
+// A modGCD returns g = gcd(a, m) for 0 <= a < m, m > 1 and, if inv is set
+// and g = 1, the inverse of a modulo m (otherwise nil).
+type modGCD func(stk *stack, a, m nat, inv bool) (g, x nat)
+
+// modGCDInt is a modGCD that uses Int.GCD (Lehmer's algorithm).
+func modGCDInt(stk *stack, a, m nat, inv bool) (g, x nat) {
+	var xi *Int
+	if inv {
+		xi = new(Int)
+	}
+	gi := new(Int).GCD(xi, nil, &Int{abs: a}, &Int{abs: m})
+	if !inv || len(gi.abs) != 1 || gi.abs[0] != 1 {
+		return gi.abs, nil
+	}
+	if xi.neg {
+		return gi.abs, nat(nil).sub(m, xi.abs)
+	}
+	return gi.abs, xi.abs
+}
+
+// natEuclid is a modGCD by the extended Euclidean algorithm. It uses only
+// nat operations that no build sends to a device (mulCPU, addCPU, sub,
+// div), so that it can run inside a device session, where a nested device
+// call cannot; it is slower than modGCDInt.
+func natEuclid(stk *stack, a, m nat, inv bool) (g, x nat) {
+	// r0 = t0·a and r1 = t1·a modulo m, with signed t = (abs, neg).
+	r0, r1 := nat(nil).set(m), nat(nil).set(a)
+	var t0, t1, t2, qt, q, r nat
+	t1 = t1.setWord(1)
+	var n0, n1, n2 bool
+	for len(r1) > 0 {
+		q, r = q.div(stk, r, r0, r1)
+		r0, r1, r = r1, r, r0
+		if !inv {
+			continue
+		}
+		// t2 = t0 - q·t1
+		qt = qt.mulCPU(stk, q, t1)
+		switch {
+		case n0 != n1:
+			t2, n2 = t2.addCPU(t0, qt), n0
+		case t0.cmp(qt) >= 0:
+			t2, n2 = t2.sub(t0, qt), n0
+		default:
+			t2, n2 = t2.sub(qt, t0), !n0
+		}
+		t0, t1, t2 = t1, t2, t0
+		n0, n1 = n1, n2
+	}
+	if !inv || len(r0) != 1 || r0[0] != 1 {
+		return r0, nil
+	}
+	if n0 && len(t0) > 0 {
+		return r0, nat(nil).sub(m, t0)
+	}
+	return r0, nat(nil).set(t0)
 }
 
 // parallelBatch calls f(lo, hi) for disjoint ranges covering [0, n) on up to

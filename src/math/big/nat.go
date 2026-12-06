@@ -95,6 +95,11 @@ func (z nat) set(x nat) nat {
 }
 
 //go:generate go tool gompile -func Add -o add256.ptx _gen/kernels/add256.go
+//go:generate go tool gompile -func MulCols -o mulcols.ptx _gen/kernels/mulcols.go
+//go:generate go tool gompile -func Carry -o carry.ptx _gen/kernels/carry.go
+//go:generate go tool gompile -func MontMul -o montmul.ptx _gen/kernels/montmul.go
+//go:generate go tool gompile -func MontExp -o montexp.ptx _gen/kernels/montexp.go
+//go:generate go tool gompile -func MillerRabin -o millerrabin.ptx _gen/kernels/millerrabin.go
 
 // addCPU is the portable implementation of add.
 // The build selects the definition of add, which may choose

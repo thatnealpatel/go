@@ -26,7 +26,19 @@ required=(
 	TestCUDADeviceAdd
 	TestCUDAExistingContext
 	TestCUDASession
+	TestCUDASessionReentry  # a route reached from inside a session falls back to the CPU
 	TestCUDAIntAdd          # Int.Add published nat.add device sums
+	TestCUDAIntMul          # Int.Mul/nat.mul published nat.mul device products (host and device carry)
+	TestCUDAIntSqr          # Int.Mul(x, x)/nat.sqr published nat.sqr device squares
+	TestCUDAMulEligibility  # nat.mul published exactly at the scalar route's size bounds
+	TestCUDAMulBatch        # mulBatch published host-to-host device products, chunked and mixed
+	TestCUDAMulPairsBatch   # mulPairsBatch published resident-pipeline products, inner products not downloaded
+	TestCUDAExpBatch        # expBatch published montexp results for every eligible item (moduli up to 2048 bits)
+	TestCUDAExpBatchAlias   # expBatch published device results into outputs that alias inputs
+	TestCUDAProbablyPrimeBatch    # probablyPrimeBatch used millerrabin verdicts for every filter survivor
+	TestCUDAMillerRabinStage      # millerrabin verdicts decided by the first base, a later base, or none
+	TestCUDAModInverseBatch       # modInverseBatch published resident-tree inverses, with failure isolation
+	TestCUDAModInverseBatchAlias  # modInverseBatch published device inverses into aliased outputs
 )
 
 # Don't silently succeed on a tree or configuration without the backend.

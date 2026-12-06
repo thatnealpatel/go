@@ -705,10 +705,25 @@ func benchBatch(b *testing.B, jobs int, item func(i int), selected func(), extra
 	for _, c := range append(cases, extra...) {
 		b.Run(c.name, func(b *testing.B) {
 			b.ReportAllocs()
+			dt := &batchDeviceTime
+			k0, c0, p0 := dt.kernel.Load(), dt.copy.Load(), dt.pack.Load()
 			for b.Loop() {
 				c.f()
 			}
 			b.ReportMetric(float64(jobs)*float64(b.N)/b.Elapsed().Seconds(), "jobs/s")
+			// Device stage times (cuda build only), within ns/op.
+			for _, m := range []struct {
+				ns   int64
+				unit string
+			}{
+				{dt.kernel.Load() - k0, "kernel-ns/op"},
+				{dt.copy.Load() - c0, "copy-ns/op"},
+				{dt.pack.Load() - p0, "pack-ns/op"},
+			} {
+				if m.ns != 0 {
+					b.ReportMetric(float64(m.ns)/float64(b.N), m.unit)
+				}
+			}
 		})
 	}
 }
@@ -746,7 +761,15 @@ func BenchmarkMulPairsBatch(b *testing.B) {
 				z, ab, cd := newInts(jobs), newInts(jobs), newInts(jobs)
 				benchBatch(b, jobs, func(i int) {
 					z[i].Mul(ab[i].Mul(in[0][i], in[1][i]), cd[i].Mul(in[2][i], in[3][i]))
-				}, func() { mulPairsBatch(z, in[0], in[1], in[2], in[3]) })
+				}, func() { mulPairsBatch(z, in[0], in[1], in[2], in[3]) },
+					// The same work as three batches whose inner products
+					// return to the host; selected keeps them on the device
+					// in the cuda build.
+					batchBench{"hostrounds", func() {
+						mulBatch(ab, in[0], in[1])
+						mulBatch(cd, in[2], in[3])
+						mulBatch(z, ab, cd)
+					}})
 			})
 		}
 	}
