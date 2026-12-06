@@ -4,7 +4,7 @@ import Proofs.Kern.Ast.MontMul
 /-! The body of `MontMul` against the arithmetic model, for one thread. -/
 namespace Kern.MontMul
 open Arith.Mont (Limbs upd macStep macPhase redStep redPhase outerStep subStep finish montMulCore)
-open Ast.MontMul
+open Kern.Mont Ast.MontMul
 
 /-- What one working thread of a launch sees: the buffers, the memory at
     the start of the launch, its `tx`, and the parameters `mp` and `n`. -/
@@ -40,12 +40,14 @@ def M : Limbs := limbs J.env J.mem «m» 0
 def S0 : Limbs := limbs J.env J.mem «s» J.os
 def D0 : Limbs := limbs J.env J.mem «p» J.od
 
-/-- Cells the thread loads: `a[tx]`, `b[tx]`, `d[tx]`, slots `a[tx]` and
-    `b[tx]` of `p`, the `n` limbs of `m`, and its `n+1` scratch words. -/
-def Rd (x : Addr) : Prop :=
+/-- The thread's inputs: `a[tx]`, `b[tx]`, `d[tx]`, slots `a[tx]` and
+    `b[tx]` of `p`, and the `n` limbs of `m`. -/
+def In (x : Addr) : Prop :=
   x = J.env.addr «a» J.cx ∨ x = J.env.addr «b» J.cx ∨ x = J.env.addr «d» J.cx ∨
-  InSpan J.env «p» J.oa J.N x ∨ InSpan J.env «p» J.ob J.N x ∨ InSpan J.env «m» 0 J.N x ∨
-  InSpan J.env «s» J.os (J.N + 1) x
+  InSpan J.env «p» J.oa J.N x ∨ InSpan J.env «p» J.ob J.N x ∨ InSpan J.env «m» 0 J.N x
+
+/-- Cells the thread loads: its inputs and its `n+1` scratch words. -/
+def Rd (x : Addr) : Prop := J.In x ∨ InSpan J.env «s» J.os (J.N + 1) x
 
 /-- Cells the thread stores: slot `d[tx]` of `p` and its scratch words. -/
 def Wr (x : Addr) : Prop :=
@@ -201,13 +203,13 @@ end Mem
 /-! ### Footprint membership -/
 
 theorem rdA {j : Nat} (hj : j < J.N) : J.Rd (J.env.addr «p» (J.oa + BitVec.ofNat 32 j)) :=
-  .inr (.inr (.inr (.inl ⟨j, hj, rfl⟩)))
+  .inl (.inr (.inr (.inr (.inl ⟨j, hj, rfl⟩))))
 theorem rdB {j : Nat} (hj : j < J.N) : J.Rd (J.env.addr «p» (J.ob + BitVec.ofNat 32 j)) :=
-  .inr (.inr (.inr (.inr (.inl ⟨j, hj, rfl⟩))))
+  .inl (.inr (.inr (.inr (.inr (.inl ⟨j, hj, rfl⟩)))))
 theorem rdM {j : Nat} (hj : j < J.N) : J.Rd (J.env.addr «m» (BitVec.ofNat 32 j)) :=
-  .inr (.inr (.inr (.inr (.inr (.inl ⟨j, hj, congrArg _ (BitVec.zero_add _).symm⟩)))))
+  .inl (.inr (.inr (.inr (.inr (.inr ⟨j, hj, congrArg _ (BitVec.zero_add _).symm⟩)))))
 theorem rdS {j : Nat} (hj : j ≤ J.N) : J.Rd (J.env.addr «s» (J.os + BitVec.ofNat 32 j)) :=
-  .inr (.inr (.inr (.inr (.inr (.inr ⟨j, by omega, rfl⟩)))))
+  .inr ⟨j, by omega, rfl⟩
 theorem wrS {j : Nat} (hj : j ≤ J.N) : J.Wr (J.env.addr «s» (J.os + BitVec.ofNat 32 j)) :=
   .inr ⟨j, by omega, rfl⟩
 theorem wrD {j : Nat} (hj : j < J.N) : J.Wr (J.env.addr «p» (J.od + BitVec.ofNat 32 j)) :=
@@ -633,7 +635,7 @@ theorem active_triple (ok : J.Ok) :
     (Triple.seq (outer_loop ok _ J.D0) (finish_triple ok _ J.D0)))
   intro σ ⟨htx, hmp, hn, hzero, hone, hmem⟩
   kstep [active, htx, hmp, hn, hzero, hone, hmem, ok.idxA, ok.idxB, ok.idxD]
-  refine ⟨.inl rfl, .inr (.inl rfl), .inr (.inr (.inl rfl)), ?_, ?_, Mem.init⟩
+  refine ⟨.inl (.inl rfl), .inl (.inr (.inl rfl)), .inl (.inr (.inr (.inl rfl))), ?_, ?_, Mem.init⟩
   · constructor <;>
       kstep [hmp, hn, hzero, hone, Job.oa, Job.ob, Job.od, Job.os, Job.ka, Job.kb, Job.kd, ofNat_N]
   · rw [← ofNat_succ, ofNat_N, ← BitVec.add_assoc]; rfl

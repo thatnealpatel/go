@@ -9,8 +9,8 @@ address. This file relates the two: a run of consecutive elements of a
 buffer (`Span`), its cells (`InSpan`), its contents as a limb vector
 (`limbs`), and when cells are different. It also has the counted-loop rule
 in the form the kernel loops use. Nothing here mentions a particular
-kernel. -/
-namespace Kern
+kernel. The names live in `Kern.Mont`, for the Montgomery kernels. -/
+namespace Kern.Mont
 open Arith.Mont (Limbs upd)
 
 /-! ### u32 indices -/
@@ -194,8 +194,8 @@ theorem Triple.block {env : BufEnv} {R W : Addr → Prop} {P Q : State → Prop}
   .pre h (Triple.wp_sound s Q)
 
 /-- What is left of `s₁ ;; s₂ ;; …` after its first `k` statements. -/
-def Stmt.drop : Nat → Stmt → Stmt
-  | k+1, .seq _ t => t.drop k
+def dropStmts : Nat → Stmt → Stmt
+  | k+1, .seq _ t => dropStmts k t
   | _, s => s
 
 /-- Weakest precondition of the first `k` statements of `s₁ ;; s₂ ;; …`
@@ -208,7 +208,7 @@ def wpPre (env : BufEnv) (R W : Addr → Prop) : Nat → Stmt → (State → Pro
     the rest from `M`. -/
 theorem Triple.peel {env : BufEnv} {R W : Addr → Prop} {P M Q : State → Prop} (k : Nat)
     {s : Stmt} (hp : ∀ σ, P σ → wpPre env R W k s M σ)
-    (h : Triple env R W M (s.drop k) Q) : Triple env R W P s Q := by
+    (h : Triple env R W M (dropStmts k s) Q) : Triple env R W P s Q := by
   refine .pre hp ?_
   clear hp
   induction k generalizing s with
@@ -218,4 +218,4 @@ theorem Triple.peel {env : BufEnv} {R W : Addr → Prop} {P M Q : State → Prop
     | seq s t => exact Triple.seq (Triple.wp_sound s _) (ih h)
     | _ => exact h
 
-end Kern
+end Kern.Mont
