@@ -53,15 +53,15 @@ theorem mac_loop (T : Limbs) (vbw : U64) (vi : U32) :
       σ.v64 «cy» = (Arith.Mont.loop (macStep (G q.pa) vbw) 0 j (T, 0)).2 ∧
       J.Mem G (Arith.Mont.loop (macStep (G q.pa) vbw) 0 j (T, 0)).1 σ.mem) 0 J.N ?_ ?_ ?_ ?_
   · intro σ ⟨hV, hi, hbw, hc, hm⟩
-    mstep [hV, hV.fixed.hzero, hi, hbw, hc, hm]
+    mrstep [hV, hV.fixed.hzero, hi, hbw, hc, hm]
     rfl
   · intro j σ hj ⟨hV, hi, hbw, hjv, hc, hm⟩
-    mstep [hV.fixed.hn, hjv, ok.toNat_ofNat hj]
+    mrstep [hV.fixed.hn, hjv, ok.toNat_ofNat hj]
     rfl
   · intro j hj
     refine Triple.block ?_
     intro σ ⟨hV, hi, hbw, hjv, hc, hm⟩
-    mstep [macBody, hV, hV.hpa, hV.fixed.hto, hi, hbw, hjv, hc, hm.slot q.pa j hj,
+    mrstep [macBody, hV, hV.hpa, hV.fixed.hto, hi, hbw, hjv, hc, hm.slot q.pa j hj,
       hm.acc j (Nat.le_of_lt hj), ok.inbG q.pa hj, rdG q.pa hj, ok.inbT (Nat.le_of_lt hj),
       rdT (Nat.le_of_lt hj), wrT (Nat.le_of_lt hj), macStep]
     exact hm.storeT ok (Nat.le_of_lt hj) _
@@ -100,16 +100,16 @@ theorem red_loop (hN : 1 ≤ J.N) (T : Limbs) (vuw vth c0 : U64) (vi : U32) :
       σ.v64 «cy» = (Arith.Mont.loop (redStep J.M vuw) 1 j (T, c0)).2 ∧
       J.Mem G (Arith.Mont.loop (redStep J.M vuw) 1 j (T, c0)).1 σ.mem) 1 (J.N - 1) ?_ ?_ ?_ ?_
   · intro σ ⟨hV, hi, huw, hth, hc, hm⟩
-    mstep [hV, hV.fixed.hone, hi, huw, hth, hc, hm]
+    mrstep [hV, hV.fixed.hone, hi, huw, hth, hc, hm]
     rfl
   · intro j σ hj ⟨hV, hi, huw, hth, hjv, hc, hm⟩
-    mstep [hV.fixed.hn, hjv, ok.toNat_ofNat (by omega : j + 1 ≤ J.N)]
+    mrstep [hV.fixed.hn, hjv, ok.toNat_ofNat (by omega : j + 1 ≤ J.N)]
     exact ⟨by omega, show J.N = 1 + (J.N - 1) by omega⟩
   · intro j hj
     have hj1 : j + 1 < J.N := by omega
     refine Triple.block ?_
     intro σ ⟨hV, hi, huw, hth, hjv, hc, hm⟩
-    mstep [redBody, hV, hV.fixed.hmo, hV.fixed.hto, hi, huw, hth, hjv, hc, hm.readM ok hj1,
+    mrstep [redBody, hV, hV.fixed.hmo, hV.fixed.hto, hi, huw, hth, hjv, hc, hm.readM ok hj1,
       hm.acc (j + 1) (Nat.le_of_lt hj1), ok.inbM hj1, rdM hj1, ok.inbT (Nat.le_of_lt hj1),
       rdT (Nat.le_of_lt hj1), add_ofNat_sub_one J.sT (Nat.le_add_left 1 j), Nat.add_sub_cancel,
       ok.inbT (by omega : j ≤ J.N), wrT (by omega : j ≤ J.N), Nat.add_comm 1 j, redStep]
@@ -162,7 +162,7 @@ theorem outer_step {j : Nat} (hj : j < J.N) (T : Limbs) :
   refine Triple.peel 4 ?_ (Triple.seq
     (mac_loop ok vo vops vbend vbm1 q G T ((G q.pb j).setWidth 64) (BitVec.ofNat 32 j)) ?_)
   · intro σ ⟨hV, hi, hm⟩
-    mstep [outerBody, hV, hV.hpb, hi, hm, hm.slot q.pb j hj, ok.inbG q.pb hj, rdG q.pb hj]
+    mrstep [outerBody, hV, hV.hpb, hi, hm, hm.slot q.pb j hj, ok.inbG q.pb hj, rdG q.pb hj]
   refine Triple.peel 15 ?_ (Triple.seq
     (red_loop ok vo vops vbend vbm1 q G hN (macPhase (G q.pa) ((G q.pb j).setWidth 64) J.N T).1
       (((macPhase (G q.pa) ((G q.pb j).setWidth 64) J.N T).1 0 * J.cmp).setWidth 64)
@@ -173,7 +173,7 @@ theorem outer_step {j : Nat} (hj : j < J.N) (T : Limbs) :
       (BitVec.ofNat 32 j)) ?_)
   · intro σ ⟨hV, hi, hbw, hc, hm⟩
     have hm1 := fun v => hm.storeT ok (Nat.le_refl J.N) v
-    mstep [hV, hV.fixed.htn, hV.fixed.hto, hV.fixed.hmo, hV.fixed.hmp, hi, hc,
+    mrstep [hV, hV.fixed.htn, hV.fixed.hto, hV.fixed.hmo, hV.fixed.hmp, hi, hc,
       hm.acc J.N (Nat.le_refl _), ok.inbT (Nat.le_refl J.N), rdT (Nat.le_refl J.N),
       wrT (Nat.le_refl J.N), fun v => (hm1 v).readT0, fun v => (hm1 v).readM0 ok hN, ok.inbT0,
       rdT0, ok.inbM0 hN, rdM0 hN, macPhase]
@@ -182,7 +182,7 @@ theorem outer_step {j : Nat} (hj : j < J.N) (T : Limbs) :
     intro σ ⟨hV, hi, huw, hth, hc, hm⟩
     have hm1 := fun v => hm.storeT ok (Nat.sub_le J.N 1) v
     have hm2 := fun v v' => (hm1 v).storeT ok (Nat.le_refl J.N) v'
-    mstep [hV, hV.fixed.htn, hi, hth, hc, hm.acc J.N (Nat.le_refl _),
+    mrstep [hV, hV.fixed.htn, hi, hth, hc, hm.acc J.N (Nat.le_refl _),
       ok.inbT (Nat.le_refl J.N), rdT (Nat.le_refl J.N), wrT (Nat.le_refl J.N),
       add_ofNat_sub_one J.sT hN, ok.inbT (Nat.sub_le J.N 1), wrT (Nat.sub_le J.N 1),
       outerStep, redPhase]
@@ -199,15 +199,15 @@ theorem outer_loop (T : Limbs) :
       J.Mem G (Arith.Mont.loop (outerStep (G q.pa) (G q.pb) J.M J.cmp J.N) 0 j T) σ.mem)
       0 J.N ?_ ?_ ?_ ?_
   · intro σ ⟨hV, hm⟩
-    mstep [hV, hV.fixed.hzero, hm]
+    mrstep [hV, hV.fixed.hzero, hm]
     rfl
   · intro j σ hj ⟨hV, hi, hm⟩
-    mstep [hV.fixed.hn, hi, ok.toNat_ofNat hj]
+    mrstep [hV.fixed.hn, hi, ok.toNat_ofNat hj]
     rfl
   · intro j hj
     refine (outer_step ok vo vops vbend vbm1 q G hj _).post ?_
     intro σ ⟨hV, hi, hm⟩
-    mstep [hV, hi, hm]
+    mrstep [hV, hi, hm]
   · intro σ ⟨hV, hi, hm⟩
     exact ⟨hV, hm⟩
 
@@ -222,13 +222,13 @@ theorem zero_loop (T : Limbs) :
       J.Mem G (Arith.Mont.loop (fun j t => upd t j 0) 0 j T) σ.mem) J.sT.toNat (J.N + 1)
       ?_ ?_ ?_ ?_
   · intro σ ⟨hV, hm⟩
-    mstep [hV, hV.fixed.hto, hm, add_ofNat_zero]
+    mrstep [hV, hV.fixed.hto, hm, add_ofNat_zero]
   · intro j σ hj ⟨hV, hjv, hm⟩
-    mstep [hV.fixed.hte, hjv, ok.sT_add hj, ok.sT_add (Nat.le_refl _)]
+    mrstep [hV.fixed.hte, hjv, ok.sT_add hj, ok.sT_add (Nat.le_refl _)]
   · intro j hj
     refine Triple.block ?_
     intro σ ⟨hV, hjv, hm⟩
-    mstep [hV, hjv, ok.inbT (Nat.le_of_lt_succ hj), wrT (Nat.le_of_lt_succ hj), add_ofNat_succ]
+    mrstep [hV, hjv, ok.inbT (Nat.le_of_lt_succ hj), wrT (Nat.le_of_lt_succ hj), add_ofNat_succ]
     exact hm.storeT ok (Nat.le_of_lt_succ hj) _
   · intro σ ⟨hV, hjv, hm⟩
     exact ⟨hV, hm⟩
@@ -262,15 +262,15 @@ theorem sub_loop (T D : Limbs) :
       J.Mem (put G q.pd (Arith.Mont.loop (subStep T J.M) 0 j (D, 0)).1) T σ.mem) 0 J.N
       ?_ ?_ ?_ ?_
   · intro σ ⟨hV, hbr, hm⟩
-    mstep [hV, hV.fixed.hzero, hbr, hm]
+    mrstep [hV, hV.fixed.hzero, hbr, hm]
     rfl
   · intro j σ hj ⟨hV, hjv, hbr, hm⟩
-    mstep [hV.fixed.hn, hjv, ok.toNat_ofNat hj]
+    mrstep [hV.fixed.hn, hjv, ok.toNat_ofNat hj]
     rfl
   · intro j hj
     refine Triple.block ?_
     intro σ ⟨hV, hjv, hbr, hm⟩
-    mstep [subBody, hV, hV.fixed.hto, hV.fixed.hmo, hV.hpd, hjv, hbr,
+    mrstep [subBody, hV, hV.fixed.hto, hV.fixed.hmo, hV.hpd, hjv, hbr,
       hm.acc j (Nat.le_of_lt hj), hm.readM ok hj, ok.inbT (Nat.le_of_lt hj),
       rdT (Nat.le_of_lt hj), ok.inbM hj, rdM hj, ok.inbG q.pd hj, wrG q.pd hj, subStep]
     exact hm.storeD ok hj _
@@ -296,15 +296,15 @@ theorem copy_loop (T D : Limbs) :
       J.Mem (put G q.pd (Arith.Mont.loop (fun j d => upd d j (T j)) 0 j D)) T σ.mem) 0 J.N
       ?_ ?_ ?_ ?_
   · intro σ ⟨hV, hm⟩
-    mstep [hV, hV.fixed.hzero, hm]
+    mrstep [hV, hV.fixed.hzero, hm]
     rfl
   · intro j σ hj ⟨hV, hjv, hm⟩
-    mstep [hV.fixed.hn, hjv, ok.toNat_ofNat hj]
+    mrstep [hV.fixed.hn, hjv, ok.toNat_ofNat hj]
     rfl
   · intro j hj
     refine Triple.block ?_
     intro σ ⟨hV, hjv, hm⟩
-    mstep [copyBody, hV, hV.fixed.hto, hV.hpd, hjv, hm.acc j (Nat.le_of_lt hj),
+    mrstep [copyBody, hV, hV.fixed.hto, hV.hpd, hjv, hm.acc j (Nat.le_of_lt hj),
       ok.inbT (Nat.le_of_lt hj), rdT (Nat.le_of_lt hj), ok.inbG q.pd hj, wrG q.pd hj]
     exact hm.storeD ok hj _
   · intro σ ⟨hV, hjv, hm⟩
@@ -326,12 +326,12 @@ theorem finish_triple (T D : Limbs) :
         J.Mem (put G q.pd (finish T J.M J.N D)) T σ.mem) := by
   refine Triple.peel 1 ?_ (Triple.seq (sub_loop ok vo vops vbend vbm1 q G T D) ?_)
   · intro σ ⟨hV, hm⟩
-    mstep [finishCode, hV, hm]
+    mrstep [finishCode, hV, hm]
   refine Triple.peel 2 (M := fun σ => J.Vars vo vops vbend vbm1 q σ.v32 ∧ σ.v32 «w» = T J.N ∧
     σ.v32 «u» = (Arith.Mont.loop (subStep T J.M) 0 J.N (D, 0)).2.setWidth 32 ∧
     J.Mem (put G q.pd (Arith.Mont.loop (subStep T J.M) 0 J.N (D, 0)).1) T σ.mem) ?_ ?_
   · intro σ ⟨hV, hbr, hm⟩
-    mstep [hV, hV.fixed.htn, hbr, hm, hm.acc J.N (Nat.le_refl _), ok.inbT (Nat.le_refl J.N),
+    mrstep [hV, hV.fixed.htn, hbr, hm, hm.acc J.N (Nat.le_refl _), ok.inbT (Nat.le_refl J.N),
       rdT (Nat.le_refl J.N)]
   by_cases hlt : T J.N < (Arith.Mont.loop (subStep T J.M) 0 J.N (D, 0)).2.setWidth 32
   · have e : finish T J.M J.N D = Arith.Mont.loop (fun j d => upd d j (T j)) 0 J.N

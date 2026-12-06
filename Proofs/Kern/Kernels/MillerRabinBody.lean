@@ -29,10 +29,9 @@ The proof follows the kernel:
 
 Line numbers refer to `src/math/big/_gen/kernels/millerrabin.go`. -/
 namespace Kern.MillerRabin
-open Arith.Mont (Limbs upd Slot Slots Scan Sel MulFn mulStep scanStep ScanInv mrInitStep mrSel
-  cmpStep mrVerdict mrStep MrSt millerRabin)
+open Arith.Mont (Limbs Slot Slots Scan Sel MulFn mulStep scanStep ScanInv mrInitStep mrSel cmpStep
+  mrVerdict mrStep MrSt millerRabin)
 open Kern.Mont Ast.MillerRabin
-open Kern.MontExp (put)
 open Kern.MontExp.Job (mulStep_get)
 
 /-! ### The model's steps -/
@@ -207,10 +206,10 @@ theorem cmp_loop (ok : J.Ok) (vo vops vbend vbm1 : U32) (q : Sel) (S : Slots) :
       σ.v32 «e2» = (Arith.Mont.loop (cmpStep S.A J.F S.Z) 0 j (1, 1)).2 ∧
       J.Mem S.get S.T σ.mem) 0 J.N ?_ ?_ ?_ ?_
   · intro σ ⟨hV, h1, h2, hm⟩
-    mstep [hV, hV.fixed.hzero, h1, h2, hm]
+    mrstep [hV, hV.fixed.hzero, h1, h2, hm]
     rfl
   · intro j σ hj ⟨hV, hjv, _⟩
-    mstep [hV.fixed.hn, hjv, ok.toNat_ofNat hj]
+    mrstep [hV.fixed.hn, hjv, ok.toNat_ofNat hj]
     rfl
   · intro j hj
     refine Triple.block ?_
@@ -219,13 +218,13 @@ theorem cmp_loop (ok : J.Ok) (vo vops vbend vbm1 : U32) (q : Sel) (S : Slots) :
     have hZ : σ.mem (J.env.addr «s» (J.off .Z + BitVec.ofNat 32 j)) = S.Z j := hm.slot .Z j hj
     rcases Classical.propComplete (S.A j = J.F j) with d1 | d1 <;>
       rcases Classical.propComplete (S.A j = S.Z j) with d2 | d2 <;>
-      mstep [cmpBody, hV, hV.fixed.hao, hV.fixed.hfo, hV.fixed.hno, hjv, h1, h2, hm, hA, hZ,
+      mrstep [cmpBody, hV, hV.fixed.hao, hV.fixed.hfo, hV.fixed.hno, hjv, h1, h2, hm, hA, hZ,
         hm.readF ok hj, ok.inbG .A hj, rdG .A hj, ok.inbF hj, rdF hj, ok.inbG .Z hj, rdG .Z hj,
         cmpStep, d1, d2, true_implies, false_implies, not_true_eq_false, and_self]
   · intro σ ⟨hV, hjv, h1, h2, hm⟩
     exact ⟨hV, h1, h2, hm⟩
 
-/-- Lines 238-254: the new status from `e1` and `e2`. -/
+/-- Lines 239-253: the new status from `e1` and `e2`. -/
 def stCode : Stmt :=
   .ifElse .w32 .eq (.var «o») (.var «bm1») (
     .ifThen .w32 .eq (.var «e1») (.lit 1) (
@@ -243,7 +242,7 @@ def stCode : Stmt :=
     )
   )
 
-/-- Lines 223-254, the comparison of an iteration `o ≥ bm1`. -/
+/-- Lines 223-253, the comparison of an iteration `o ≥ bm1`. -/
 def verdictCode : Stmt :=
   .assign .w32 «e1» (.lit 1) ;;
   .assign .w32 «e2» (.lit 1) ;;
@@ -264,14 +263,14 @@ theorem verdict_triple (ok : J.Ok) (vo vops vbend vbm1 : U32) (q : Sel) (S : Slo
   · refine Triple.ifThen ?_ ?_
     · refine Triple.peel 2 ?_ (Triple.seq (cmp_loop ok vo vops vbend vbm1 q S) (Triple.block ?_))
       · intro σ ⟨⟨hV, hm⟩, _⟩
-        mstep [verdictCode, hV, hm]
+        mrstep [verdictCode, hV, hm]
       · intro σ ⟨hV, h1, h2, hm⟩
         rcases Classical.propComplete (vo = vbm1) with d0 | d0 <;>
           rcases Classical.propComplete
             ((Arith.Mont.loop (cmpStep S.A J.F S.Z) 0 J.N (1, 1)).1 = 1) with d1 | d1 <;>
           rcases Classical.propComplete
             ((Arith.Mont.loop (cmpStep S.A J.F S.Z) 0 J.N (1, 1)).2 = 1) with d2 | d2 <;>
-          mstep [stCode, mrVerdict, hge, hV.fixed, hV.ho, hV.hops, hV.hbend, hV.hbm1, hV.hwi,
+          mrstep [stCode, mrVerdict, hge, hV.fixed, hV.ho, hV.hops, hV.hbend, hV.hbm1, hV.hwi,
             hV.hnb, hV.hew, hV.htop, hV.hst, h1, h2, d0, d1, d2, hm, true_implies, false_implies,
             implies_true, not_true_eq_false, and_self]
     · intro σ ⟨hV, hm⟩ hc
@@ -288,7 +287,7 @@ theorem verdict_triple (ok : J.Ok) (vo vops vbend vbm1 : U32) (q : Sel) (S : Slo
 
 /-! ### The main loop (lines 103-256) -/
 
-/-- Lines 105-255, an iteration of the main loop entered with `st = 0`. -/
+/-- Lines 105-254, an iteration of the main loop entered with `st = 0`. -/
 def stepCode : Stmt :=
   .assign .w32 «act» (.lit 1) ;;
   .assign .w32 «pa» (.var «ao») ;;
@@ -333,7 +332,7 @@ theorem step_triple (ok : J.Ok) (vo vops vbend vbm1 : U32) (g : MrSt) (hst : g.s
   · -- the selection, one path at a time
     intro σ ⟨hF, ho, hops, hbend, hbm1, hwi, hnb, hew, htop, hs, hm⟩
     by_cases h1 : vo = 0
-    · mstep [stepCode, selCode, hF, hF.hxo, hF.hyo, hF.hao, ho, hops, hbend, hbm1, hwi, hnb,
+    · mrstep [stepCode, selCode, hF, hF.hxo, hF.hyo, hF.hao, ho, hops, hbend, hbm1, hwi, hnb,
         hew, htop, hs, hm, eq_true h1, mrSel, true_implies, false_implies, not_true_eq_false,
         and_self]
     · by_cases h2 : vo < vbend
@@ -352,16 +351,16 @@ theorem step_triple (ok : J.Ok) (vo vops vbend vbm1 : U32) (g : MrSt) (hst : g.s
             have hv : σ.mem (J.env.addr «c» (J.rq + (g.sc.wi - 1))) =
                 J.Q (g.sc.wi - 1).toNat := by
               rw [e]; exact hm.readQ ok hj
-            mstep [stepCode, selCode, hF, hF.hxo, hF.hyo, hF.hao, hF.hqo, ho, hops, hbend, hbm1,
+            mrstep [stepCode, selCode, hF, hF.hxo, hF.hyo, hF.hao, hF.hqo, ho, hops, hbend, hbm1,
               hwi, hnb, hew, htop, hs, hm, h1, h2, eq_true h3, eq_true h4, hb, hr, hv, mrSel,
               scanStep, true_implies, false_implies, not_true_eq_false, and_self]
-          · mstep [stepCode, selCode, hF, hF.hxo, hF.hyo, hF.hao, hF.hqo, ho, hops, hbend, hbm1,
+          · mrstep [stepCode, selCode, hF, hF.hxo, hF.hyo, hF.hao, hF.hqo, ho, hops, hbend, hbm1,
               hwi, hnb, hew, htop, hs, hm, h1, h2, eq_true h3, h4, mrSel, scanStep, true_implies,
               false_implies, not_true_eq_false, and_self]
-        · mstep [stepCode, selCode, hF, hF.hxo, hF.hyo, hF.hao, ho, hops, hbend, hbm1, hwi, hnb,
+        · mrstep [stepCode, selCode, hF, hF.hxo, hF.hyo, hF.hao, ho, hops, hbend, hbm1, hwi, hnb,
             hew, htop, hs, hm, h1, h2, h3, mrSel, true_implies, false_implies,
             not_true_eq_false, and_self]
-      · mstep [stepCode, selCode, hF, hF.hxo, hF.hyo, hF.hao, ho, hops, hbend, hbm1, hwi, hnb,
+      · mrstep [stepCode, selCode, hF, hF.hxo, hF.hyo, hF.hao, ho, hops, hbend, hbm1, hwi, hnb,
           hew, htop, hs, hm, h1, h2, mrSel, true_implies, false_implies, not_true_eq_false,
           and_self]
   -- the multiplication, if `act != 0`
@@ -408,10 +407,10 @@ theorem main_loop (ok : J.Ok) :
       σ.v32 «st» = (J.run j).st ∧
       J.Mem (J.run j).sl.get (J.run j).sl.T σ.mem) 0 (J.cn * 64 + J.ck).toNat ?_ ?_ ?_ ?_
   · intro σ ⟨hF, h1, h2, h3, h4, h5, h6, h7, h8, hm⟩
-    mstep [hF, hF.hzero, h1, h2, h3, h4, h5, h6, h7, h8, run_zero, hm]
+    mrstep [hF, hF.hzero, h1, h2, h3, h4, h5, h6, h7, h8, run_zero, hm]
     rfl
   · intro j σ hj ⟨hF, ho, h1, _⟩
-    mstep [ho, h1]
+    mrstep [ho, h1]
     have := (J.cn * 64 + J.ck).isLt
     rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
   · intro j hj
@@ -433,7 +432,7 @@ theorem main_loop (ok : J.Ok) :
         · intro σ ⟨⟨hF, ho, h1, h2, h3, h4, h5, h6, h7, h8, hm⟩, _⟩
           exact ⟨hF, ho, h1, h2, h3, h4, h5, h6, h7, h8.trans hst, hm⟩
         · intro σ ⟨hF, ho, h1, h2, h3, h4, h5, h6, h7, h8, hm⟩
-          mstep [hF, ho, h1, h2, h3, h4, h5, h6, h7, h8, run_succ, hm]
+          mrstep [hF, ho, h1, h2, h3, h4, h5, h6, h7, h8, run_succ, hm]
       · intro σ ⟨_, _, _, _, _, _, _, _, _, h8, _⟩ hc
         simp only [Opd.eval_var32, Opd.eval_lit, cmp_eq_false] at hc
         exact absurd (h8.trans hst) hc
@@ -446,11 +445,11 @@ theorem main_loop (ok : J.Ok) :
         exact absurd (h8.symm.trans hc) hst
       · intro σ ⟨hF, ho, h1, h2, h3, h4, h5, h6, h7, h8, hm⟩ _
         rw [e]
-        mstep [hF, ho, h1, h2, h3, h4, h5, h6, h7, h8, hm]
+        mrstep [hF, ho, h1, h2, h3, h4, h5, h6, h7, h8, hm]
   · intro σ ⟨hF, _, _, _, _, _, _, _, _, h8, hm⟩
     exact ⟨hF, h8, hm⟩
 
-/-! ### Set-up (lines 74-102) -/
+/-! ### Set-up (lines 74-98) -/
 
 private theorem mem_congr {G G' : Slot → Limbs} {T : Limbs} {μ : Memory} (e : G = G')
     (h : J.Mem G T μ) : J.Mem G' T μ := e ▸ h
@@ -469,7 +468,7 @@ theorem Mem.initStep (ok : J.Ok) {S : Slots} {μ : Memory} (h : J.Mem S.get S.T 
   mem_congr (by funext r; cases r <;> rfl)
     ((((h.storeG ok .X hj (x j)).storeG ok .Y hj (r j)).storeG ok .A hj (f j)).storeG ok .Z hj _)
 
-/-- Lines 77-97, the body of the set-up loop. -/
+/-- Lines 76-97, the body of the set-up loop. -/
 def initBody : Stmt :=
   .bin .w32 «ix» .add (.var «po») (.var «j0») ;;
   .load «w» «p» (.var «ix») ;;
@@ -511,10 +510,10 @@ theorem init_loop (ok : J.Ok) :
         (Arith.Mont.loop (mrInitStep J.X J.RR J.F J.M) 0 j (J.sl0, 0)).1.T σ.mem) 0 J.N
       ?_ ?_ ?_ ?_
   · intro σ ⟨hF, h1, h2, h3, h4, hbr, hm⟩
-    mstep [hF, hF.hzero, h1, h2, h3, h4, hbr, hm]
+    mrstep [hF, hF.hzero, h1, h2, h3, h4, hbr, hm]
     rfl
   · intro j σ hj ⟨hF, _, _, _, _, hjv, _⟩
-    mstep [hF.hn, hjv, ok.toNat_ofNat hj]
+    mrstep [hF.hn, hjv, ok.toNat_ofNat hj]
     rfl
   · intro j hj
     refine Triple.block ?_
@@ -522,7 +521,7 @@ theorem init_loop (ok : J.Ok) :
     have hm1 := fun a => hm.storeG ok .X hj a
     have hm2 := fun a b => (hm1 a).storeG ok .Y hj b
     have hm3 := fun a b d => (hm2 a b).storeG ok .A hj d
-    mstep [initBody, hF, hF.hpo, hF.hxo, hF.hro, hF.hyo, hF.hfo, hF.hao, hF.hmo, hF.hno, h1, h2,
+    mrstep [initBody, hF, hF.hpo, hF.hxo, hF.hro, hF.hyo, hF.hfo, hF.hao, hF.hmo, hF.hno, h1, h2,
       h3, h4, hjv, hbr, hm.readX ok hj, ok.inbX hj, rdX hj, ok.inbG .X hj, wrG .X hj,
       fun a => (hm1 a).readRR ok hj, ok.inbRR hj, rdRR hj, ok.inbG .Y hj, wrG .Y hj,
       fun a b => (hm2 a b).readF ok hj, ok.inbF hj, rdF hj, ok.inbG .A hj, wrG .A hj,
@@ -533,7 +532,7 @@ theorem init_loop (ok : J.Ok) :
 
 /-! ### The thread with a pair -/
 
-/-- Lines 52-261: what a thread with a pair executes. -/
+/-- Lines 51-261: what a thread with a pair executes. -/
 def active : Stmt :=
   .bin .w32 «pl» .add (.var «n») (.lit 1) ;;
   .bin .w32 «po» .mul (.var «tx») (.var «pl») ;;
@@ -600,16 +599,16 @@ theorem active_triple (ok : J.Ok) :
         (J.cn * 4 + 2) + J.cn + J.cn + J.cn + J.cn + 1)) := by
       have := rdQ (J := J) (Nat.le_refl (J.N + 1))
       rwa [← ofNat_succ, ofNat_N, ← BitVec.add_assoc] at this
-    mstep [active, htx, hn, hzero, hone, hnb, hew, htop, hst, hmem, hb0, hr0, hb1, hr1, hb2, hr2]
+    mrstep [active, htx, hn, hzero, hone, hnb, hew, htop, hst, hmem, hb0, hr0, hb1, hr1, hb2, hr2]
     refine ⟨?_, ?_⟩
     · constructor <;>
-        mstep [htx, hn, hzero, hone, hmem, Job.rp, Job.rx, Job.cand, Job.rm, Job.rr, Job.rf,
+        mrstep [htx, hn, hzero, hone, hmem, Job.rp, Job.rx, Job.cand, Job.rm, Job.rr, Job.rf,
           Job.rq, Job.sx, Job.off, Job.sT, Job.cmp, Job.ck, ofNat_N]
       rw [← ofNat_succ, ofNat_N, ← BitVec.add_assoc]
     · rw [sl0_get]; exact Mem.init
   · -- the bounds `bm1`, `bend`, `ops` and the scanner's word index
     intro σ ⟨hF, hnb, hew, htop, hst, hm⟩
-    mstep [hF, hF.hn, hF.hkk, hnb, hew, htop, hst, hm]
+    mrstep [hF, hF.hn, hF.hkk, hnb, hew, htop, hst, hm]
   · -- `v[tx] = 1` or `v[tx] = 0`
     intro σ ⟨hF, hst, hm⟩
     have hfr : ∀ (y : U32) (x : Addr), ¬ J.Wr x →
@@ -619,10 +618,10 @@ theorem active_triple (ok : J.Ok) :
       exact hm.frame x (fun hs => hx (.inl hs))
     rw [verdict_eq]
     rcases Classical.propComplete ((J.run (J.cn * 64 + J.ck).toNat).st = 1) with d | d
-    · mstep [hF.htx, hst, d, ok.lenV, wrV, update_same, true_implies, false_implies,
+    · mrstep [hF.htx, hst, d, ok.lenV, wrV, update_same, true_implies, false_implies,
         not_true_eq_false]
       exact hfr 1
-    · mstep [hF.htx, hst, d, ok.lenV, wrV, update_same, true_implies, false_implies,
+    · mrstep [hF.htx, hst, d, ok.lenV, wrV, update_same, true_implies, false_implies,
         not_true_eq_false]
       exact hfr 0
 
@@ -654,7 +653,7 @@ theorem body_triple (J : Job) (vy vpairs : U32)
     σ.v32 «nb» = 0 ∧ σ.v32 «ew» = 0 ∧ σ.v32 «top» = 0 ∧ σ.v32 «st» = 0 ∧ σ.mem = J.mem) ?_
     (Triple.ifThen (Triple.ifThen ?_ ?_) ?_)
   · intro σ ⟨htx, hty, hn, hpairs, hmem⟩
-    mstep [body, htx, hty, hn, hpairs, hmem]
+    mrstep [body, htx, hty, hn, hpairs, hmem]
   · -- the thread has a pair
     intro σ ⟨⟨⟨htx, hty, hn, hpairs, hzero, hone, hnb, hew, htop, hst, hmem⟩, c1⟩, c2⟩
     have hy : vy = 0 := by simpa [Cmp.eval, hty] using c1

@@ -552,7 +552,7 @@ theorem cmp_ge_false {n : Nat} (a b : BitVec n) : (Cmp.eval .ge a b = false) = (
 
 /-- Symbolic execution of loop-free code: unfold `wp`, evaluate operands
     and comparisons, and resolve every variable lookup. -/
-macro "mstep" "[" ts:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic|
+macro "mrstep" "[" ts:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic|
   simp only [wp, wpPre, Opd.eval_var32, Opd.eval_var64, Opd.eval_lit, State.set32_v32,
     State.set32_v64, State.set64_v32, State.set64_v64, State.set_mem, BinOp.eval, ShiftOp.eval,
     toNat_1, toNat_31, toNat_32, toNat_63, var_update, «v», «p», «c», «s», «tx», «ty», «n»,
