@@ -10,6 +10,7 @@ package big
 // from _gen/kernels (see the contracts in their _test.go files):
 //
 //	expBatch            montexp: one whole exponentiation per thread
+//	                    (montpow instead, if cudaExpMontPow is set)
 //	probablyPrimeBatch  millerrabin: one Miller-Rabin round per thread
 //	modInverseBatch     montmul: a product tree resident in device memory
 //
@@ -33,6 +34,15 @@ var montExpPTX string
 
 //go:embed millerrabin.ptx
 var millerRabinPTX string
+
+//go:embed montpow.ptx
+var montPowPTX string
+
+// cudaExpMontPow makes expBatchDevice run the montpow kernel instead of
+// montexp. It is off: montpow is a prototype, unmeasured on hardware and
+// without an arithmetic proof (see Proofs/README.md). The cuda test
+// binary sets it with GGC_CUDA_EXP_KERNEL=montpow.
+var cudaExpMontPow = false
 
 // The routes count the device results the entries published: items of
 // expBatch and modInverseBatch, and Miller-Rabin jobs (candidates) of
@@ -72,6 +82,9 @@ func expBatch(z, x, y, m []*Int) []bool {
 // device words). Record of job j (rl = 3n+e+1 words):
 // m, R^2 mod m, x, y (e limbs), m' = -m^-1 mod 2^32, with R = 2^(32n);
 // output n limbs; scratch 5n+1 words.
+//
+// With cudaExpMontPow the same groups run the montpow kernel
+// (montPowLaunches).
 func expBatchDevice(t []Int, idx []int, x, y, m []*Int) bool {
 	if cudaDriverMissing() {
 		return false
@@ -100,8 +113,17 @@ func expBatchDevice(t []Int, idx []int, x, y, m []*Int) bool {
 		g.mods = append(g.mods, mc)
 	}
 
+	pow := cudaExpMontPow
 	var ls []*cudaJobLaunch
 	for _, g := range groups {
+		if pow {
+			l := montPowLaunches(t, x, y, g.n, g.e, g.items, g.mods)
+			if l == nil {
+				return false
+			}
+			ls = append(ls, l...)
+			continue
+		}
 		n, e := g.n, g.e
 		rl, sl := 3*n+e+1, 5*n+1
 		// The kernel performs 64e+3 Montgomery steps; its indices reach
@@ -148,13 +170,88 @@ func expBatchDevice(t []Int, idx []int, x, y, m []*Int) bool {
 	}
 	var dt cudaStageTime
 	addSince(&dt.pack, start)
+	image, entry := montExpPTX, "montexp"
+	if pow {
+		image, entry = montPowPTX, "montpow"
+	}
 	if err := cudaRun(func(w *cudaWorker) error {
-		return cudaRunPasses(w, &dt, montExpPTX, "montexp", ls)
+		return cudaRunPasses(w, &dt, image, entry, ls)
 	}); err != nil {
 		return false
 	}
 	dt.publish()
 	return true
+}
+
+// montPowLaunches returns the montpow launches of one (n, e) group of
+// expBatchDevice, or nil if a kernel bound does not hold.
+//
+// The kernel's buffers are interleaved by job: word w of job j is cell
+// w*stride + j, so that the threads of a warp access consecutive cells.
+// Words per job: the record of montexp (rl = 3n+e+1; the modulus and its
+// constants are stored per job, also when jobs share a modulus), output
+// n, scratch 18n. A launch has whole warps of jobs when cudaPassWords
+// allows 32 jobs, and then its stride is the job count rounded up to a
+// multiple of 32, so that every row of a warp starts at a multiple of 32
+// cells; otherwise the stride is the job count.
+func montPowLaunches(t []Int, x, y []*Int, n, e int, items []int, mods []*cudaMont) []*cudaJobLaunch {
+	rl, sl := 3*n+e+1, 18*n
+	step := max(1, cudaPassWords/(rl+sl+n))
+	if step >= 32 {
+		step &^= 31
+	}
+	var ls []*cudaJobLaunch
+	for lo := 0; lo < len(items); lo += step {
+		hi := min(lo+step, len(items))
+		items, ms := items[lo:hi], mods[lo:hi]
+		jobs := len(items)
+		stride := (jobs + 31) &^ 31
+		if stride > step {
+			stride = jobs
+		}
+		// The kernel performs 40e+13 Montgomery steps; its indices stay
+		// below (sl+1)*stride and rl*stride.
+		if checkU32("montpow", n, e, 40*e+13, (sl+1)*stride, rl*stride) != nil {
+			return nil
+		}
+		// A buffer of k words per job ends with job jobs-1's last word.
+		size := func(k int) int { return (k-1)*stride + jobs }
+		ls = append(ls, &cudaJobLaunch{
+			jobs:    jobs,
+			words:   []int{size(n), size(rl), size(sl)}, // z, c, s
+			scalars: []uint32{uint32(n), uint32(e), uint32(jobs), uint32(stride)},
+			out:     0,
+			pack: func() ([][]uint32, error) {
+				c := make([]uint32, size(rl))
+				for j, i := range items {
+					mc := ms[j]
+					putLimbs32Lane(c, stride, j, 0, mc.m)
+					putLimbs32Lane(c, stride, j, n, mc.rr)
+					putLimbs32Lane(c, stride, j, 2*n, x[i].abs)
+					putLimbs32Lane(c, stride, j, 3*n, y[i].abs)
+					c[(3*n+e)*stride+j] = mc.mp
+				}
+				return [][]uint32{nil, c, nil}, nil
+			},
+			unpack: func(z []uint32) error {
+				nw := (n + 1) / 2
+				buf := make(nat, jobs*nw)
+				limbs := make([]uint32, n)
+				for j, i := range items {
+					for w := range limbs {
+						limbs[w] = z[w*stride+j]
+					}
+					v := natFromLimbs32(buf[j*nw:(j+1)*nw:(j+1)*nw], limbs)
+					if v.cmp(ms[j].m) >= 0 {
+						return errCUDAResult
+					}
+					t[i].neg, t[i].abs = false, v
+				}
+				return nil
+			},
+		})
+	}
+	return ls
 }
 
 func probablyPrimeBatch(x []*Int, n int) []bool {

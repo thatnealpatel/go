@@ -61,6 +61,16 @@ func cudaTestMain(m *testing.M) int {
 		}
 		*v.block = n
 	}
+	// GGC_CUDA_EXP_KERNEL=montpow makes expBatch's device route run the
+	// montpow kernel instead of montexp (the default).
+	switch s := os.Getenv("GGC_CUDA_EXP_KERNEL"); s {
+	case "", "montexp":
+	case "montpow":
+		cudaExpMontPow = true
+	default:
+		fmt.Fprintf(os.Stderr, "GGC_CUDA_EXP_KERNEL=%q: want montexp or montpow\n", s)
+		return 2
+	}
 	if os.Getenv("GGC_CUDA_SIMULATOR") == "1" {
 		// The simulator runs one PTX thread at a time, and MulCols does
 		// quadratic work: cap the scalar route at the products that the

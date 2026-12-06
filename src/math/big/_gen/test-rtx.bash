@@ -16,7 +16,7 @@ go="$GOROOT/bin/go"
 export CC=/bin/false CGO_ENABLED=bindings GOEXPERIMENT=runtimecgopurego,cgobindings GOTOOLCHAIN=local GGC_REQUIRE_CUDA=1
 # TestCUDADevice fails on the simulator unless a run declares it.
 unset GGC_CUDA_SIMULATOR GGC_CUDA_WARM GGC_CUDA_ROUTES GGC_CUDA_ADD GGC_CUDA_MUL_CARRY
-unset GGC_CUDA_MUL_BLOCK GGC_CUDA_MOD_BLOCK
+unset GGC_CUDA_MUL_BLOCK GGC_CUDA_MOD_BLOCK GGC_CUDA_EXP_KERNEL
 
 # Tests that must run and pass, with cold and with warm sessions. A route
 # that claims the GPU adds here the test requiring that its public or batch
@@ -36,6 +36,7 @@ required=(
 	TestCUDAMulPairsBatch   # mulPairsBatch published resident-pipeline products, inner products not downloaded
 	TestCUDAExpBatch        # expBatch published montexp results for every eligible item (moduli up to 2048 bits)
 	TestCUDAExpBatchAlias   # expBatch published device results into outputs that alias inputs
+	TestCUDAExpBatchKernels # expBatch published results of montexp and of the montpow prototype
 	TestCUDAProbablyPrimeBatch    # probablyPrimeBatch used millerrabin verdicts for every filter survivor
 	TestCUDAMillerRabinStage      # millerrabin verdicts decided by the first base, a later base, or none
 	TestCUDAModInverseBatch       # modInverseBatch published resident-tree inverses, with failure isolation

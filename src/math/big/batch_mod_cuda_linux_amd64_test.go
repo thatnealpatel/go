@@ -60,7 +60,8 @@ func modTestExps(r *rand.Rand, bits int) []*Int {
 }
 
 // checkExpBatch runs expBatch and requires every result to equal Exp and
-// exactly wantDev items to be computed on the device.
+// exactly wantDev items to be computed on the device, by the kernel that
+// cudaExpMontPow selects.
 func checkExpBatch(t *testing.T, name string, x, y, m []*Int, wantDev int) {
 	t.Helper()
 	cx, cy, cm := cloneInts(x), cloneInts(y), cloneInts(m)
@@ -79,9 +80,16 @@ func checkExpBatch(t *testing.T, name string, x, y, m []*Int, wantDev int) {
 		t.Fatalf("%s: %d eligible items; the test constructed %d", name, eligible, wantDev)
 	}
 	z := sentinels(len(x))
-	requirePublished(t, cudaExpRoute, uint64(wantDev), func() {
-		expBatch(z, x, y, m)
-	})
+	run := func() {
+		requirePublished(t, cudaExpRoute, uint64(wantDev), func() {
+			expBatch(z, x, y, m)
+		})
+	}
+	if wantDev > 0 {
+		requireExpKernel(t, run)
+	} else {
+		run()
+	}
 	checkInts(t, name, z, want)
 	checkInts(t, name+" bases", x, cx)
 	checkInts(t, name+" exponents", y, cy)
@@ -166,6 +174,89 @@ func TestCUDAExpBatchAlias(t *testing.T) {
 		new(Int).Exp(ca, cc, cm1), new(Int).Exp(cb, cc, cm2), new(Int).Exp(cc, cc, cm1), new(Int).Exp(cb, ca, cm1),
 	}
 	checkInts(t, "expBatch alias", z, want)
+}
+
+// requireExpKernel fails t unless, while f ran, expBatch's device route
+// completed launches of the kernel that cudaExpMontPow selects and none
+// of the other one.
+func requireExpKernel(t *testing.T, f func()) {
+	t.Helper()
+	sel, other := "montexp", "montpow"
+	if cudaExpMontPow {
+		sel, other = other, sel
+	}
+	ns, no := cudaKernelLaunchCount(sel), cudaKernelLaunchCount(other)
+	s0, o0 := ns.Load(), no.Load()
+	f()
+	if s, o := ns.Load()-s0, no.Load()-o0; s == 0 || o != 0 {
+		t.Fatalf("expBatch completed %d %s launches and %d %s launches; want only %s", s, sel, o, other, sel)
+	}
+	t.Logf("expBatch ran %s", sel)
+}
+
+// TestCUDAExpKernel checks that GGC_CUDA_EXP_KERNEL selects the kernel of
+// expBatch's device route, and (in checkExpBatch, as for every expBatch
+// device test) that the selected kernel is the one that computes: a run
+// meant for montpow cannot pass on montexp.
+func TestCUDAExpKernel(t *testing.T) {
+	if want := os.Getenv("GGC_CUDA_EXP_KERNEL") == "montpow"; cudaExpMontPow != want {
+		t.Fatalf("cudaExpMontPow = %v with GGC_CUDA_EXP_KERNEL=%q", cudaExpMontPow, os.Getenv("GGC_CUDA_EXP_KERNEL"))
+	}
+	requireCUDA(t)
+	r := rand.New(rand.NewSource(31))
+	var x, y, m []*Int
+	for _, bits := range modBits(32, 96, 256) {
+		mi := benchBits(r, bits)
+		mi.abs[0] |= 1
+		x, y, m = append(x, new(Int).Rand(r, mi)), append(y, benchBits(r, bits)), append(m, mi)
+	}
+	checkExpBatch(t, "selected kernel", x, y, m, len(x))
+}
+
+// TestCUDAExpBatchKernels runs both kernels of expBatch's device route,
+// whatever the run selected: every modulus, exponent and base kind of
+// TestCUDAExpBatch in one batch of mixed limb counts, a group of 37 jobs
+// (a partial second warp), and batches split into several launches, with
+// a montpow stride of 32 and of the job count.
+func TestCUDAExpBatchKernels(t *testing.T) {
+	requireCUDA(t)
+	r := rand.New(rand.NewSource(33))
+	var x, y, m []*Int
+	for _, mi := range modTestModuli(r) {
+		mm1 := new(Int).Sub(mi, intOne)
+		for k, yi := range modTestExps(r, mi.BitLen()) {
+			for _, xi := range []*Int{new(Int), NewInt(1), mm1, new(Int).Rand(r, mi)} {
+				if mi.BitLen() > 64 && (k+len(x))%4 != 0 {
+					continue // keep long jobs few
+				}
+				x, y, m = append(x, new(Int).Mod(xi, mi)), append(y, yi), append(m, mi)
+			}
+		}
+	}
+	for range 37 {
+		mi := benchBits(r, 96)
+		mi.abs[0] |= 1
+		x, y, m = append(x, new(Int).Rand(r, mi)), append(y, benchBits(r, 64)), append(m, mi)
+	}
+	// 256-bit moduli and exponents: 185 montpow words per job.
+	var px, py, pm []*Int
+	for range 70 {
+		mi := benchBits(r, 256)
+		mi.abs[0] |= 1
+		px, py, pm = append(px, new(Int).Rand(r, mi)), append(py, benchBits(r, 256)), append(pm, mi)
+	}
+	pass := cudaPassWords
+	defer func(v bool) { cudaExpMontPow, cudaPassWords = v, pass }(cudaExpMontPow)
+	for _, pow := range []bool{false, true} {
+		cudaExpMontPow = pow
+		checkExpBatch(t, "mixed", x, y, m, len(x))
+		checkExpBatch(t, "one job", x[:1], y[:1], m[:1], 1)
+		for _, words := range []int{40 * 185, 4096} {
+			cudaPassWords = words
+			checkExpBatch(t, fmt.Sprintf("passes of %d words", words), px, py, pm, len(px))
+		}
+		cudaPassWords = pass
+	}
 }
 
 // TestCUDAProbablyPrimeBatch requires the Miller-Rabin stage of every

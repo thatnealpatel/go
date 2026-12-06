@@ -52,7 +52,7 @@ GOROOT=$(cd -- "$(dirname -- "$0")/../../../.." && pwd)
 export GOROOT
 go="$GOROOT/bin/go"
 export CC=/bin/false CGO_ENABLED=bindings GOEXPERIMENT=runtimecgopurego,cgobindings GOTOOLCHAIN=local
-unset GGC_CUDA_SIMULATOR GGC_CUDA_WARM GGC_CUDA_ROUTES GGC_CUDA_ADD GGC_CUDA_MUL_CARRY GGC_REQUIRE_CUDA
+unset GGC_CUDA_SIMULATOR GGC_CUDA_WARM GGC_CUDA_ROUTES GGC_CUDA_ADD GGC_CUDA_MUL_CARRY GGC_REQUIRE_CUDA GGC_CUDA_EXP_KERNEL
 
 out=${1:-$(mktemp -d)}
 mkdir -p "$out"

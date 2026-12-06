@@ -13,6 +13,8 @@ package big
 import (
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 )
@@ -63,6 +65,18 @@ func putLimbs32(dst []uint32, x nat) {
 		dst[2*i] = uint32(w)
 		if hi := uint32(w >> 32); hi != 0 {
 			dst[2*i+1] = hi
+		}
+	}
+}
+
+// putLimbs32Lane writes x as little-endian 32-bit limbs to the words of
+// job j from word row on in a buffer interleaved by job (word w of job j
+// at dst[w*stride+j]). The cells must be zero, and x must fit.
+func putLimbs32Lane(dst []uint32, stride, j, row int, x nat) {
+	for i, w := range x { // _W == 64 on amd64
+		dst[(row+2*i)*stride+j] = uint32(w)
+		if hi := uint32(w >> 32); hi != 0 {
+			dst[(row+2*i+1)*stride+j] = hi
 		}
 	}
 }
@@ -213,6 +227,16 @@ type cudaJobLaunch struct {
 	unpack func(out []uint32) error
 }
 
+// cudaKernelLaunches counts the launches that cudaRunPasses completed, by
+// PTX entry name (string -> *atomic.Uint64), so that tests can tell which
+// kernel a route ran.
+var cudaKernelLaunches sync.Map
+
+func cudaKernelLaunchCount(entry string) *atomic.Uint64 {
+	c, _ := cudaKernelLaunches.LoadOrStore(entry, new(atomic.Uint64))
+	return c.(*atomic.Uint64)
+}
+
 func (l *cudaJobLaunch) total() int {
 	t := 0
 	for _, w := range l.words {
@@ -293,6 +317,7 @@ func cudaRunPasses(w *cudaWorker, dt *cudaStageTime, image, entry string, ls []*
 			return err
 		}
 		addSince(&dt.kernel, t)
+		cudaKernelLaunchCount(entry).Add(uint64(k))
 
 		t = time.Now()
 		out := make([][]uint32, k)
