@@ -24,7 +24,7 @@ func main() {
 func run(backend string, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("gompile", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	fn := flags.String("func", "", "Go kernel name (Add, MulCols, Carry, MontMul, MontExp, MillerRabin)")
+	fn := flags.String("func", "", "Go kernel name (Add, MulCols, Carry, MontMul, MontExp, MillerRabin, MontPow)")
 	output := flags.String("o", "", "output PTX path")
 	width := flags.Bool("width", false, "print the validated limb count of Add instead of writing PTX")
 	flags.Usage = func() {
@@ -67,7 +67,7 @@ func run(backend string, args []string, stdout, stderr io.Writer) int {
 // which the backend compiles by name.
 func threadKernel(name string) bool {
 	switch name {
-	case "MulCols", "Carry", "MontMul", "MontExp", "MillerRabin":
+	case "MulCols", "Carry", "MontMul", "MontExp", "MillerRabin", "MontPow":
 		return true
 	}
 	return false

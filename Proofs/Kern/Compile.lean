@@ -6,6 +6,7 @@ import Proofs.Kern.Ast.Carry
 import Proofs.Kern.Ast.MontMul
 import Proofs.Kern.Ast.MontExp
 import Proofs.Kern.Ast.MillerRabin
+import Proofs.Kern.Ast.MontPow
 
 /-! The kernel compiler by name: exact canonical Go bytes in, the rendering
 of the lowered kernel out. No Go text is parsed: a source is accepted only
@@ -15,7 +16,7 @@ namespace Kern
 /-- The kernels the compiler knows, by Go function name. -/
 def registry : List Kernel :=
   [Ast.VecAdd.kernel, Ast.MulCols.kernel, Ast.Carry.kernel, Ast.MontMul.kernel,
-   Ast.MontExp.kernel, Ast.MillerRabin.kernel]
+   Ast.MontExp.kernel, Ast.MillerRabin.kernel, Ast.MontPow.kernel]
 
 def lookup (name : String) : Option Kernel := registry.find? (·.name == name)
 

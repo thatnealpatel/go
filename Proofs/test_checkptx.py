@@ -48,6 +48,7 @@ KERNELS = {
     "MontMul": "montmul",
     "MontExp": "montexp",
     "MillerRabin": "millerrabin",
+    "MontPow": "montpow",
 }
 
 GOROOT = Path(__file__).resolve().parent.parent

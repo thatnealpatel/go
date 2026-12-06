@@ -16,8 +16,8 @@ kernel in package kernels. Gompile does not parse general Go.
 For Add there are 32 canonical sources, each an unrolled
 math/bits.Add32 chain of 1 to 32 limbs, compiled to a one-thread kernel.
 
-MulCols, Carry, MontMul, MontExp and MillerRabin each have one
-canonical source, a function
+MulCols, Carry, MontMul, MontExp, MillerRabin and MontPow each have
+one canonical source, a function
 
 	func Name(tx, ty uint32, buffers... []uint32, scalars... uint32)
 

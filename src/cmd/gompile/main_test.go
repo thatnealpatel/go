@@ -127,7 +127,7 @@ func TestKernelOutput(t *testing.T) {
 	src := filepath.Join(dir, "in.go")
 	output := filepath.Join(dir, "out.ptx")
 	writeFile(t, src, "ok")
-	for _, name := range []string{"MulCols", "Carry", "MontMul", "MontExp", "MillerRabin"} {
+	for _, name := range []string{"MulCols", "Carry", "MontMul", "MontExp", "MillerRabin", "MontPow"} {
 		writeFile(t, output, "previous")
 		var stdout, stderr bytes.Buffer
 		if code := run(backend, []string{"-func", name, "-o", output, src}, &stdout, &stderr); code != 0 || stdout.Len() != 0 || stderr.Len() != 0 {
