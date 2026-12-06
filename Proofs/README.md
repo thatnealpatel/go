@@ -14,9 +14,12 @@ The command runs Lean compilers whose semantics-preservation theorems are
 checked by the Lean kernel. The consumer is the build-tagged `math/big`
 backend, which embeds the checked-in `src/math/big/*.ptx`.
 
-These are **correctness results and experiments, not speedups**. No GPU has
-run this code: the device paths have been executed only on the simulated
-driver of `src/math/big/_gen/cudasim`, which is not hardware. The four-word
+These are **correctness results and experiments, not speedups**. The
+hardware acceptance (`src/math/big/_gen/test-rtx.bash`) has passed on one
+GPU, an NVIDIA GeForce RTX 3060 Ti: every route published device-computed
+results, with cold and with warm sessions, so the driver accepted all six
+PTX files. `ptxas` was not run, and no GPU timing has been recorded here.
+The four-word
 `nat.add` route is the integration control and is on in a tagged build. The
 other routes (see [Experimental routes](#experimental-routes)) are off by
 default, because no crossover against the CPU has been measured.
