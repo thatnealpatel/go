@@ -41,7 +41,7 @@ import (
 	"testing"
 )
 
-var subsetKernels = []string{"MulCols", "Carry", "MontMul", "MontExp", "MillerRabin"}
+var subsetKernels = []string{"MulCols", "Carry", "MontMul", "MontExp", "MillerRabin", "MontPow"}
 
 func TestSubset(t *testing.T) {
 	for _, name := range subsetKernels {
