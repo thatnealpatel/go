@@ -16,6 +16,7 @@ go="$GOROOT/bin/go"
 export CC=/bin/false CGO_ENABLED=bindings GOEXPERIMENT=runtimecgopurego,cgobindings GOTOOLCHAIN=local GGC_REQUIRE_CUDA=1
 # TestCUDADevice fails on the simulator unless a run declares it.
 unset GGC_CUDA_SIMULATOR GGC_CUDA_WARM GGC_CUDA_ROUTES GGC_CUDA_ADD GGC_CUDA_MUL_CARRY
+unset GGC_CUDA_MUL_BLOCK GGC_CUDA_MOD_BLOCK
 
 # Tests that must run and pass, with cold and with warm sessions. A route
 # that claims the GPU adds here the test requiring that its public or batch

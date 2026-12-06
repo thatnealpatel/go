@@ -167,10 +167,15 @@ func modView(m cudaMem, off, words int) cudaMem {
 	return cudaMem{m.ptr + 4*uint64(off), words}
 }
 
+// cudaModBlock is the number of threads per block of the modular routes'
+// launches, a multiple of 32. It is a placeholder, not a tuned value: the
+// cuda test binary can change it to compare geometries.
+var cudaModBlock = 128
+
 // cudaGrid returns a one-dimensional launch geometry with at least jobs
 // threads (tx < jobs do the work; ty = 0).
 func cudaGrid(jobs int) (grid, block [3]uint32) {
-	bx := 128
+	bx := cudaModBlock
 	if jobs < bx {
 		bx = (jobs + 31) &^ 31
 	}

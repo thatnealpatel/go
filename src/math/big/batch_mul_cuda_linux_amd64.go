@@ -117,7 +117,10 @@ func mulChunk(nx, ny int) int {
 	return min((1<<32-1)/(3*nc), 65535, cudaMulBatchChunk)
 }
 
-const cudaMulBlock = 256 // threads per block
+// cudaMulBlock is the number of threads per block of the multiplication
+// routes' launches, a multiple of 32. It is a placeholder, not a tuned
+// value: the cuda test binary can change it to compare geometries.
+var cudaMulBlock = 256
 
 // cudaLinearGrid returns a grid of 1-D blocks with at least n threads.
 func cudaLinearGrid(n int) (grid, block [3]uint32) {

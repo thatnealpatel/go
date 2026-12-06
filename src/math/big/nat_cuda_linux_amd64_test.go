@@ -16,6 +16,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -42,6 +43,23 @@ func cudaTestMain(m *testing.M) int {
 	// every four-word addition.
 	if os.Getenv("GGC_CUDA_ADD") == "0" {
 		cudaAddEnabled = false
+	}
+	// GGC_CUDA_MUL_BLOCK and GGC_CUDA_MOD_BLOCK set the threads per block
+	// of the multiplication and modular launches, to compare geometries.
+	for _, v := range []struct {
+		env   string
+		block *int
+	}{{"GGC_CUDA_MUL_BLOCK", &cudaMulBlock}, {"GGC_CUDA_MOD_BLOCK", &cudaModBlock}} {
+		s := os.Getenv(v.env)
+		if s == "" {
+			continue
+		}
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 32 || n > 1024 || n%32 != 0 {
+			fmt.Fprintf(os.Stderr, "%s=%q: want a multiple of 32 from 32 to 1024\n", v.env, s)
+			return 2
+		}
+		*v.block = n
 	}
 	if os.Getenv("GGC_CUDA_SIMULATOR") == "1" {
 		// The simulator runs one PTX thread at a time, and MulCols does
