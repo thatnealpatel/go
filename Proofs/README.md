@@ -54,11 +54,11 @@ A tagged application build uses
 
 ```sh
 GOTOOLCHAIN=local CC=/bin/false CGO_ENABLED=bindings \
-GOEXPERIMENT=runtimecgopurego,cgobindings go build -tags bigcuda .
+GOEXPERIMENT=runtimecgopurego,cgobindings go build -tags cuda .
 ```
 
 The backend dynamically opens `libcuda.so.1` and uses CUDA device ordinal 0.
-Without `bigcuda` the CPU path is selected at build time. In the tagged
+Without `cuda` the CPU path is selected at build time. In the tagged
 build, unsupported sizes and driver errors fall back to Go without
 publishing a partial result.
 

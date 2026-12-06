@@ -1,6 +1,6 @@
 // CUDA driver bindings adapted from hellojensen; see LICENSE.hellojensen.
 
-//go:build bigcuda && linux && !android && amd64 && goexperiment.cgobindings && goexperiment.runtimecgopurego && cgobindings
+//go:build cuda && linux && !android && amd64 && goexperiment.cgobindings && goexperiment.runtimecgopurego && cgobindings
 
 package big
 
