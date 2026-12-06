@@ -94,7 +94,13 @@ func (z nat) set(x nat) nat {
 	return z
 }
 
+//go:generate go tool gompile -func Add -o add256.ptx _gen/kernels/add256.go
+
 func (z nat) add(x, y nat) nat {
+	if sum, ok := z.addCUDA(x, y); ok {
+		return sum
+	}
+
 	m := len(x)
 	n := len(y)
 
