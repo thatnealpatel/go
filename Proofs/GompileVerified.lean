@@ -1,8 +1,15 @@
 import Proofs.PtxProof.Compile
+import Proofs.Kern.Compile
 
 private def reject (msg : String) : IO UInt32 := do
   IO.eprintln msg
   return 1
+
+private def emit (output : ByteArray) : IO UInt32 := do
+  let stdout ← IO.getStdout
+  stdout.write output
+  stdout.flush
+  return 0
 
 private def run (path : String) (widthOnly : Bool) : IO UInt32 := do
   let source ← IO.FS.readBinFile path
@@ -11,16 +18,28 @@ private def run (path : String) (widthOnly : Bool) : IO UInt32 := do
     else PtxProof.compileGo source
   let some output := result
     | return ← reject s!"{path}: not a canonical Go source for N in 1..32"
-  let stdout ← IO.getStdout
-  stdout.write output
-  stdout.flush
-  return 0
+  emit output
+
+/-- Compile a registered kernel by name. `Add` is the limb-adder family. -/
+private def runKernel (name path : String) : IO UInt32 := do
+  if name == "Add" then return ← run path false
+  if (Kern.lookup name).isNone then return ← reject s!"gompile-verified: unknown kernel {name}"
+  let some output := Kern.compileKern name (← IO.FS.readBinFile path)
+    | return ← reject s!"{path}: not a canonical Go source for kernel {name}"
+  emit output
+
+/-- Print the canonical Go source of a registered kernel. -/
+private def canonical (name : String) : IO UInt32 := do
+  let some k := Kern.lookup name | return ← reject s!"gompile-verified: unknown kernel {name}"
+  emit (Kern.canonicalGo k)
 
 def main (args : List String) : IO UInt32 := do
   try
     match args with
     | [path] => run path false
     | ["-width", path] => run path true
-    | _ => reject "usage: gompile-verified [-width] SOURCE.go"
+    | ["-func", name, path] => runKernel name path
+    | ["-canonical", name] => canonical name
+    | _ => reject "usage: gompile-verified [-width] SOURCE.go\n       gompile-verified -func NAME SOURCE.go\n       gompile-verified -canonical NAME"
   catch err =>
     reject s!"gompile-verified: {err}"
