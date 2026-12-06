@@ -104,6 +104,8 @@ def Wr (x : Addr) : Prop := InSpan J.env «s» J.sx J.SL x ∨ InSpan J.env «z�
 /-- The contract of a working thread. -/
 structure Ok : Prop where
   valid : J.env.Valid 3
+  /-- at least one limb -/
+  n1 : 1 ≤ J.N
   /-- the record lies in `c`, the scratch in `s`, the output slot in `z` -/
   lenC : (J.cx.toNat + 1) * J.RL ≤ J.env.len «c»
   lenS : (J.cx.toNat + 1) * J.SL ≤ J.env.len «s»
@@ -1173,6 +1175,219 @@ theorem main_loop (ok : J.Ok) (Z : Limbs) :
   · intro σ ⟨hF, _, _, _, _, _, _, _, hm⟩
     exact ⟨hF, hm⟩
 
+/-! ### Set-up and copy-out -/
+
+private theorem mem_congr {G G' : Slot → Limbs} {T Z : Limbs} {μ : Memory} (e : G = G')
+    (h : J.Mem G T Z μ) : J.Mem G' T Z μ := e ▸ h
+
+theorem sl0_get : J.sl0.get = J.G0 := by funext p; cases p <;> rfl
+
+/-- The three stores of one iteration of the set-up loop. -/
+theorem Mem.initStep (ok : J.Ok) {S : Slots} {Z : Limbs} {μ : Memory} (h : J.Mem S.get S.T Z μ)
+    {j : Nat} (hj : j < J.N) (x r : Limbs) :
+    J.Mem (expInitStep x r j S).get (expInitStep x r j S).T Z
+      (update (update (update μ (J.env.addr «s» (J.off .X + BitVec.ofNat 32 j)) (x j))
+        (J.env.addr «s» (J.off .Y + BitVec.ofNat 32 j)) (r j))
+        (J.env.addr «s» (J.off .Z + BitVec.ofNat 32 j)) 0) :=
+  mem_congr (by funext p; cases p <;> rfl)
+    (((h.storeG ok .X hj (x j)).storeG ok .Y hj (r j)).storeG ok .Z hj 0)
+
+/-- `s[oo] = 1`. -/
+theorem Mem.setOne (ok : J.Ok) {S : Slots} {Z : Limbs} {μ : Memory} (h : J.Mem S.get S.T Z μ) :
+    J.Mem ({ S with Z := upd S.Z 0 1 } : Slots).get S.T Z
+      (update μ (J.env.addr «s» (J.off .Z)) 1) := by
+  have h1 := h.storeG ok .Z ok.n1 1
+  rw [add_ofNat_zero] at h1
+  exact mem_congr (by funext p; cases p <;> rfl) h1
+
+/-- Lines 63-72, the body of the set-up loop. -/
+def initBody : Stmt :=
+  .bin .w32 «ix» .add (.var «bo») (.var «j0») ;;
+  .load «w» «c» (.var «ix») ;;
+  .bin .w32 «ix» .add (.var «xo») (.var «j0») ;;
+  .store «s» (.var «ix») (.var «w») ;;
+  .bin .w32 «ix» .add (.var «ro») (.var «j0») ;;
+  .load «w» «c» (.var «ix») ;;
+  .bin .w32 «ix» .add (.var «yo») (.var «j0») ;;
+  .store «s» (.var «ix») (.var «w») ;;
+  .bin .w32 «ix» .add (.var «oo») (.var «j0») ;;
+  .store «s» (.var «ix») (.lit 0)
+
+/-- The set-up loop copies the base to `X` and `R² mod m` to `Y`, and
+    clears `ONE`: it iterates `expInitStep`. -/
+theorem init_loop (ok : J.Ok) (Z : Limbs) :
+    Triple J.env J.Rd J.Wr
+      (fun σ => J.Fixed σ.v32 ∧ σ.v32 «nb» = 0 ∧ σ.v32 «ew» = 0 ∧ σ.v32 «top» = 0 ∧
+        J.Mem J.sl0.get J.sl0.T Z σ.mem)
+      (.loop «j0» (.var «zero») (.var «n») initBody)
+      (fun σ => J.Fixed σ.v32 ∧ σ.v32 «nb» = 0 ∧ σ.v32 «ew» = 0 ∧ σ.v32 «top» = 0 ∧
+        J.Mem (Arith.Mont.loop (expInitStep J.X J.RR) 0 J.N J.sl0).get
+          (Arith.Mont.loop (expInitStep J.X J.RR) 0 J.N J.sl0).T Z σ.mem) := by
+  refine Triple.countFrom (fun j σ => J.Fixed σ.v32 ∧ σ.v32 «nb» = 0 ∧ σ.v32 «ew» = 0 ∧
+      σ.v32 «top» = 0 ∧ σ.v32 «j0» = BitVec.ofNat 32 j ∧
+      J.Mem (Arith.Mont.loop (expInitStep J.X J.RR) 0 j J.sl0).get
+        (Arith.Mont.loop (expInitStep J.X J.RR) 0 j J.sl0).T Z σ.mem) 0 J.N ?_ ?_ ?_ ?_
+  · intro σ ⟨hF, h1, h2, h3, hm⟩
+    estep [hF, hF.hzero, h1, h2, h3, hm]
+    rfl
+  · intro j σ hj ⟨hF, _, _, _, hjv, _⟩
+    estep [hF.hn, hjv, ok.toNat_ofNat hj]
+    rfl
+  · intro j hj
+    refine Triple.block ?_
+    intro σ ⟨hF, h1, h2, h3, hjv, hm⟩
+    have hm1 := fun v => hm.storeG ok .X hj v
+    estep [initBody, hF, hF.hbo, hF.hxo, hF.hro, hF.hyo, hF.hoo, h1, h2, h3, hjv,
+      hm.readX ok hj, ok.inbX hj, rdX hj, ok.inbG .X hj, wrG .X hj,
+      fun v => (hm1 v).readRR ok hj, ok.inbRR hj, rdRR hj, ok.inbG .Y hj, wrG .Y hj,
+      ok.inbG .Z hj, wrG .Z hj]
+    exact hm.initStep ok hj J.X J.RR
+  · intro σ ⟨hF, h1, h2, h3, hjv, hm⟩
+    exact ⟨hF, h1, h2, h3, hm⟩
+
+/-- Lines 205-210, the body of the copy-out loop. -/
+def outBody : Stmt :=
+  .bin .w32 «ix» .add (.var «ao») (.var «j6») ;;
+  .load «w» «s» (.var «ix») ;;
+  .bin .w32 «ix» .add (.var «zo») (.var «j6») ;;
+  .store «z» (.var «ix») (.var «w»)
+
+/-- The copy-out loop writes slot `A` to the output slot. -/
+theorem out_loop (ok : J.Ok) (G : Slot → Limbs) (T Z : Limbs) :
+    Triple J.env J.Rd J.Wr
+      (fun σ => J.Fixed σ.v32 ∧ σ.v32 «zo» = J.oz ∧ J.Mem G T Z σ.mem)
+      (.loop «j6» (.var «zero») (.var «n») outBody)
+      (fun σ => J.Mem G T (Arith.Mont.loop (fun j d => upd d j (G .A j)) 0 J.N Z) σ.mem) := by
+  refine Triple.countFrom (fun j σ => J.Fixed σ.v32 ∧ σ.v32 «zo» = J.oz ∧
+      σ.v32 «j6» = BitVec.ofNat 32 j ∧
+      J.Mem G T (Arith.Mont.loop (fun j d => upd d j (G .A j)) 0 j Z) σ.mem) 0 J.N ?_ ?_ ?_ ?_
+  · intro σ ⟨hF, hzo, hm⟩
+    estep [hF, hF.hzero, hzo, hm]
+    rfl
+  · intro j σ hj ⟨hF, hzo, hjv, hm⟩
+    estep [hF.hn, hjv, ok.toNat_ofNat hj]
+    rfl
+  · intro j hj
+    refine Triple.block ?_
+    intro σ ⟨hF, hzo, hjv, hm⟩
+    estep [outBody, hF, hF.hao, hzo, hjv, hm.slot .A j hj, ok.inbG .A hj, rdG .A hj,
+      ok.inbZ hj, wrZ hj]
+    exact hm.storeZ ok hj _
+  · intro σ ⟨hF, hzo, hjv, hm⟩
+    exact hm
+
+/-- Lines 40-210: what a thread with a job executes. -/
+def active : Stmt :=
+  .bin .w32 «rl» .mul (.var «n») (.lit 3) ;;
+  .bin .w32 «rl» .add (.var «rl») (.var «e») ;;
+  .bin .w32 «rl» .add (.var «rl») (.lit 1) ;;
+  .bin .w32 «mo» .mul (.var «tx») (.var «rl») ;;
+  .bin .w32 «ro» .add (.var «mo») (.var «n») ;;
+  .bin .w32 «bo» .add (.var «ro») (.var «n») ;;
+  .bin .w32 «eo» .add (.var «bo») (.var «n») ;;
+  .bin .w32 «ix» .add (.var «eo») (.var «e») ;;
+  .load «mp» «c» (.var «ix») ;;
+  .bin .w32 «sl» .mul (.var «n») (.lit 5) ;;
+  .bin .w32 «sl» .add (.var «sl») (.lit 1) ;;
+  .bin .w32 «xo» .mul (.var «tx») (.var «sl») ;;
+  .bin .w32 «yo» .add (.var «xo») (.var «n») ;;
+  .bin .w32 «oo» .add (.var «yo») (.var «n») ;;
+  .bin .w32 «ao» .add (.var «oo») (.var «n») ;;
+  .bin .w32 «to» .add (.var «ao») (.var «n») ;;
+  .bin .w32 «tn» .add (.var «to») (.var «n») ;;
+  .bin .w32 «te» .add (.var «tn») (.lit 1) ;;
+  .loop «j0» (.var «zero») (.var «n») initBody ;;
+  .store «s» (.var «oo») (.lit 1) ;;
+  .bin .w32 «ops» .mul (.var «e») (.lit 64) ;;
+  .bin .w32 «last» .add (.var «ops») (.lit 2) ;;
+  .bin .w32 «ops» .add (.var «last») (.lit 1) ;;
+  .assign .w32 «wi» (.var «e») ;;
+  .loop «k» (.var «zero») (.var «ops») stepCode ;;
+  .bin .w32 «zo» .mul (.var «tx») (.var «n») ;;
+  .loop «j6» (.var «zero») (.var «n») outBody
+
+/-- The guarded part of the body is `montExp` on the thread's record. -/
+theorem active_triple (ok : J.Ok) :
+    Triple J.env J.Rd J.Wr
+      (fun σ => σ.v32 «tx» = J.cx ∧ σ.v32 «n» = J.cn ∧ σ.v32 «e» = J.ce ∧ σ.v32 «zero» = 0 ∧
+        σ.v32 «one» = 1 ∧ σ.v32 «nb» = 0 ∧ σ.v32 «ew» = 0 ∧ σ.v32 «top» = 0 ∧ σ.mem = J.mem)
+      active
+      (fun σ => ∃ G T, J.Mem G T (montExp J.mm J.X J.RR J.Y J.N J.ce J.sl0 J.Z0) σ.mem) := by
+  refine Triple.peel 18 ?_ (Triple.seq (init_loop ok J.Z0) (Triple.peel 5 ?_
+    (Triple.seq (main_loop ok J.Z0) (Triple.peel 1 ?_
+      ((out_loop ok (J.run (J.ce * 64 + 2 + 1).toNat).sl.get
+        (J.run (J.ce * 64 + 2 + 1).toNat).sl.T J.Z0).post ?_)))))
+  · -- the offsets and `mp`
+    intro σ ⟨htx, hn, he, hzero, hone, hnb, hew, htop, hmem⟩
+    have hb : (J.cx * (J.cn * 3 + J.ce + 1) + J.cn + J.cn + J.cn + J.ce).toNat <
+        J.env.len «c» := by
+      have := ok.inbY (Nat.le_refl J.E); rwa [ofNat_E] at this
+    have hr : J.Rd (J.env.addr «c» (J.cx * (J.cn * 3 + J.ce + 1) + J.cn + J.cn + J.cn + J.ce)) := by
+      have := rdY (J := J) (Nat.le_refl J.E); rwa [ofNat_E] at this
+    estep [active, htx, hn, he, hzero, hone, hnb, hew, htop, hmem, hb, hr]
+    refine ⟨?_, ?_⟩
+    · constructor <;>
+        estep [htx, hn, he, hzero, hone, hmem, Job.rm, Job.rr, Job.rx, Job.ry, Job.sx, Job.off,
+          Job.st, Job.cmp, ofNat_N]
+      rw [← ofNat_succ, ofNat_N, ← BitVec.add_assoc]
+    · rw [sl0_get]; exact Mem.init
+  · -- `s[oo] = 1` and the operation count
+    intro σ ⟨hF, hnb, hew, htop, hm⟩
+    have hb : (J.off .Z).toNat < J.env.len «s» := by
+      have := ok.inbG .Z ok.n1; rwa [add_ofNat_zero] at this
+    have hw : J.Wr (J.env.addr «s» (J.off .Z)) := by
+      have := wrG (J := J) .Z ok.n1; rwa [add_ofNat_zero] at this
+    estep [hF, hF.hoo, hF.he, hnb, hew, htop, hb, hw]
+    exact hm.setOne ok
+  · -- `zo = tx * n`
+    intro σ ⟨hF, hm⟩
+    estep [hF, hF.htx, hF.hn, hm, Job.oz]
+  · intro σ hm
+    exact ⟨_, _, hm⟩
+
 end Job
+
+/-- **Source level.** Run the body of `MontExp` with coordinates `tx`,
+    `ty` and parameters `n`, `e`, `jobs` from memory `J.mem`. If the thread
+    has a job (`ty = 0` and `tx < jobs`) and the contract `J.Ok` holds, the
+    body terminates without a bounds fault, loads only `J.Rd`, stores only
+    `J.Wr`, and leaves a memory that differs from `J.mem` only in the
+    thread's scratch and output slot; the output slot holds the result of
+    `montExp`, with the kernel's multiply step, on the limbs of the
+    thread's record. A thread without a job terminates without touching
+    memory. -/
+theorem body_triple (J : Job) (vy vjobs : U32)
+    (ok : vy = 0 → J.cx.toNat < vjobs.toNat → J.Ok) :
+    Triple J.env (fun x => (vy = 0 ∧ J.cx.toNat < vjobs.toNat) ∧ J.Rd x)
+      (fun x => (vy = 0 ∧ J.cx.toNat < vjobs.toNat) ∧ J.Wr x)
+      (fun σ => σ.v32 «tx» = J.cx ∧ σ.v32 «ty» = vy ∧ σ.v32 «n» = J.cn ∧ σ.v32 «e» = J.ce ∧
+        σ.v32 «jobs» = vjobs ∧ σ.mem = J.mem)
+      body
+      (fun σ =>
+        (vy = 0 → J.cx.toNat < vjobs.toNat →
+          ∃ G T, J.Mem G T (montExp J.mm J.X J.RR J.Y J.N J.ce J.sl0 J.Z0) σ.mem) ∧
+        (¬ (vy = 0 ∧ J.cx.toNat < vjobs.toNat) → σ.mem = J.mem)) := by
+  refine Triple.peel 38 (M := fun σ => σ.v32 «tx» = J.cx ∧ σ.v32 «ty» = vy ∧
+    σ.v32 «n» = J.cn ∧ σ.v32 «e» = J.ce ∧ σ.v32 «jobs» = vjobs ∧ σ.v32 «zero» = 0 ∧
+    σ.v32 «one» = 1 ∧ σ.v32 «nb» = 0 ∧ σ.v32 «ew» = 0 ∧ σ.v32 «top» = 0 ∧ σ.mem = J.mem) ?_
+    (Triple.ifThen (Triple.ifThen ?_ ?_) ?_)
+  · intro σ ⟨htx, hty, hn, he, hjobs, hmem⟩
+    estep [body, htx, hty, hn, he, hjobs, hmem]
+  · -- the thread has a job
+    intro σ ⟨⟨⟨htx, hty, hn, he, hjobs, hzero, hone, hnb, hew, htop, hmem⟩, c1⟩, c2⟩
+    have hy : vy = 0 := by simpa [Cmp.eval, hty] using c1
+    have hx : J.cx.toNat < vjobs.toNat := by simpa [Cmp.eval, htx, hjobs] using c2
+    obtain ⟨tr, σ', hr, hw, hq⟩ :=
+      Job.active_triple (ok hy hx) σ ⟨htx, hn, he, hzero, hone, hnb, hew, htop, hmem⟩
+    exact ⟨tr, σ', hr, hw.mono (fun _ h => ⟨⟨hy, hx⟩, h⟩) (fun _ h => ⟨⟨hy, hx⟩, h⟩),
+      fun _ _ => hq, fun h => absurd ⟨hy, hx⟩ h⟩
+  · -- `tx` is not a job
+    intro σ ⟨⟨htx, hty, hn, he, hjobs, hzero, hone, hnb, hew, htop, hmem⟩, _⟩ c2
+    have : ¬ J.cx.toNat < vjobs.toNat := by simpa [Cmp.eval, htx, hjobs] using c2
+    exact ⟨fun _ h => absurd h this, fun _ => hmem⟩
+  · -- `ty` is not row 0
+    intro σ ⟨htx, hty, hn, he, hjobs, hzero, hone, hnb, hew, htop, hmem⟩ c1
+    have : ¬ vy = 0 := by simpa [Cmp.eval, hty] using c1
+    exact ⟨fun h _ => absurd h this, fun _ => hmem⟩
 
 end Kern.MontExp
