@@ -114,6 +114,7 @@ func main() {
 		".github/**",
 		".gitignore",
 		".jj/**",
+		".lake/**", // Lake build directory for the Lean proofs.
 		"VERSION.cache",
 		"misc/cgo/*/_obj/**",
 		"**/.DS_Store",
