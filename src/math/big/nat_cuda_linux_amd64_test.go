@@ -95,15 +95,24 @@ func requireCUDA(t *testing.T) {
 	if os.Getenv("GGC_REQUIRE_CUDA") != "1" {
 		t.Skip("set GGC_REQUIRE_CUDA=1 to require a CUDA device")
 	}
+	// Keep four-word additions on the CPU during a device test: the CPU
+	// stages of the other routes make thousands of them, and each would
+	// be a device call (with cold sessions, a context) of its own.
+	// requireCUDAAdd turns the route back on for its own tests.
+	if cudaAddEnabled {
+		cudaAddEnabled = false
+		t.Cleanup(func() { cudaAddEnabled = true })
+	}
 }
 
-// requireCUDAAdd skips a test of the four-word add route when the run
-// turned it off.
+// requireCUDAAdd, called after requireCUDA, turns the four-word add route
+// on for the test, or skips the test when the run turned the route off.
 func requireCUDAAdd(t *testing.T) {
 	t.Helper()
-	if !cudaAddEnabled {
+	if os.Getenv("GGC_CUDA_ADD") == "0" {
 		t.Skip("GGC_CUDA_ADD=0")
 	}
+	cudaAddEnabled = true
 }
 
 // cudaSimulatorPrefix starts the device name reported by the simulated
