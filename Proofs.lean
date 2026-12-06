@@ -7,3 +7,5 @@ import Proofs.Arith.Mont.Summary
 import Proofs.Kern.Kernels.MulCols
 import Proofs.Kern.Kernels.Carry
 import Proofs.Kern.Kernels.Mul
+import Proofs.Kern.Kernels.MontMulExample
+import Proofs.Kern.Kernels.MontExpExample
