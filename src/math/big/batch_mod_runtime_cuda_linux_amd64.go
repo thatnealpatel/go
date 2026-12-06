@@ -171,8 +171,11 @@ func modView(m cudaMem, off, words int) cudaMem {
 // launches, a multiple of 32. One warp per block is the best measured so
 // far: on an RTX 3060 Ti, 256 full 2048-bit exponentiations took 2.2s
 // with 32 threads per block, 2.6s with 64, 4.5s with 128 and 8.2s with
-// 256 (1024 jobs: 3.1s, 2.8s, 4.6s, 8.3s). The cuda test binary can
-// change it to compare geometries.
+// 256 (1024 jobs: 3.1s, 2.8s, 4.6s, 8.3s). Those batches are at most 32
+// warps, fewer blocks than the device has multiprocessors, so they show
+// only that spreading a small batch helps; nothing is measured for a
+// batch that fills the device. The cuda test binary can change the
+// value to compare geometries.
 var cudaModBlock = 32
 
 // cudaGrid returns a one-dimensional launch geometry with at least jobs

@@ -784,7 +784,9 @@ func BenchmarkExpBatch(b *testing.B) {
 					// A full-width 2048-bit Exp takes about 3ms on one core.
 					jobs = []int{1, 16, 256, 4096}
 					if bits == 2048 {
-						jobs = []int{1, 16, 256, 1024}
+						// One thread per job: 1024 jobs are 32 warps, and
+						// a GPU with 38 multiprocessors runs 1824.
+						jobs = []int{1, 16, 256, 1024, 4096, 16384}
 					}
 				}
 				for _, jobs := range jobs {
