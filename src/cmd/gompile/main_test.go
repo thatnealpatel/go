@@ -10,6 +10,7 @@ import (
 	"internal/testenv"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -93,6 +94,15 @@ func TestOutput(t *testing.T) {
 	}
 	if got, err := os.ReadFile(output); err != nil || string(got) != "ptx" {
 		t.Fatalf("output = %q, %v", got, err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := info.Mode().Perm(); perm != 0644 {
+			t.Fatalf("output mode = %v, want 0644", perm)
+		}
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
 		t.Fatalf("directory after success = %v, %v", entries, err)

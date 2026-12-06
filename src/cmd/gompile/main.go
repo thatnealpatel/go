@@ -72,9 +72,15 @@ func publish(output string, cmd *exec.Cmd) error {
 	defer os.Remove(f.Name())
 	cmd.Stdout = f
 	runErr := cmd.Run()
+	// CreateTemp makes the file private, but the output is
+	// an ordinary generated source file such as an embedded PTX.
+	chmodErr := f.Chmod(0644)
 	closeErr := f.Close()
 	if runErr != nil {
 		return runErr
+	}
+	if chmodErr != nil {
+		return chmodErr
 	}
 	if closeErr != nil {
 		return closeErr
