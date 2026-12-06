@@ -153,7 +153,7 @@ cmp "$tmp/out.ptx" "$ptx"
 # The kernels compiled by name: the compiler reproduces the checked-in
 # PTX, the pair checker accepts exactly that pair, and a changed PTX or
 # a changed Go source is rejected.
-kernels=(MulCols Carry MontMul MontExp MillerRabin)
+kernels=(MulCols Carry MontMul MontExp MillerRabin MontPow)
 for name in "${kernels[@]}"; do
 	entry=$(echo "$name" | tr A-Z a-z)
 	ksrc=src/math/big/_gen/kernels/$entry.go
@@ -189,7 +189,7 @@ done
 # its output alone does not pass.
 status() { git status --porcelain 2>/dev/null || true; }
 before=$(status)
-all=(add256 mulcols carry montmul montexp millerrabin)
+all=(add256 mulcols carry montmul montexp millerrabin montpow)
 restore() {
 	for entry in "${all[@]}"; do
 		if [ -f "$tmp/keep/$entry.ptx" ]; then
