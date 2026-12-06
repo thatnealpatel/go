@@ -28,7 +28,7 @@ python3 -B Proofs/test_compile.py
 # A successful Lean build alone would also accept sorry. Audit the
 # dependencies of the compiler, arithmetic, and realizability theorems.
 lake env lean --stdin >"$tmp/axioms" <<'LEAN'
-import Proofs.PtxProof.Compile
+import Proofs
 import Proofs.PtxProof.Amd64
 #print axioms PtxProof.Amd64.add256_value
 #print axioms PtxProof.compileGo_sound
@@ -36,9 +36,54 @@ import Proofs.PtxProof.Amd64
 #print axioms PtxProof.checked_pair_agrees
 #print axioms PtxProof.lowering_packed_value
 #print axioms PtxProof.inputs_realizable
+#print axioms Kern.Kernel.preserved
+#print axioms Kern.Kernel.launch
+#print axioms Kern.Kernel.launch_confluent
+#print axioms Kern.Kernel.launch_sequential
+#print axioms Kern.compileKern_sound
+#print axioms Kern.compileKern_complete
+#print axioms Kern.checked_kern_pair
+#print axioms Kern.VecAdd.launch
+#print axioms Arith.Mul.Summary.mulcols_thread_contract
+#print axioms Arith.Mul.Summary.carry_product
+#print axioms Arith.Mul.Summary.product
+#print axioms Arith.Mul.Summary.product_sequential
+#print axioms Arith.Mont.Summary.montmul_endpoint
+#print axioms Arith.Mont.Summary.montexp_endpoint
+#print axioms Arith.Mont.Summary.millerrabin_endpoint
+#print axioms Arith.Mont.Summary.millerrabin_strong_condition
 LEAN
-for theorem in Amd64.add256_value compileGo_sound compileGo_complete checked_pair_agrees lowering_packed_value inputs_realizable; do
-	grep -Ex "'PtxProof\.$theorem' (does not depend on any axioms|depends on axioms: \[(propext|Quot\.sound|propext, Quot\.sound|propext, Classical\.choice, Quot\.sound)\])" "$tmp/axioms" || {
+theorems=(
+	PtxProof.Amd64.add256_value
+	PtxProof.compileGo_sound
+	PtxProof.compileGo_complete
+	PtxProof.checked_pair_agrees
+	PtxProof.lowering_packed_value
+	PtxProof.inputs_realizable
+	Kern.Kernel.preserved
+	Kern.Kernel.launch
+	Kern.Kernel.launch_confluent
+	Kern.Kernel.launch_sequential
+	Kern.compileKern_sound
+	Kern.compileKern_complete
+	Kern.checked_kern_pair
+	Kern.VecAdd.launch
+	Arith.Mul.Summary.mulcols_thread_contract
+	Arith.Mul.Summary.carry_product
+	Arith.Mul.Summary.product
+	Arith.Mul.Summary.product_sequential
+	Arith.Mont.Summary.montmul_endpoint
+	Arith.Mont.Summary.montexp_endpoint
+	Arith.Mont.Summary.millerrabin_endpoint
+	Arith.Mont.Summary.millerrabin_strong_condition
+)
+for theorem in "${theorems[@]}"; do
+	grep -Fx -e "'$theorem' does not depend on any axioms" \
+		-e "'$theorem' depends on axioms: [propext]" \
+		-e "'$theorem' depends on axioms: [Quot.sound]" \
+		-e "'$theorem' depends on axioms: [propext, Quot.sound]" \
+		-e "'$theorem' depends on axioms: [propext, Classical.choice, Quot.sound]" \
+		"$tmp/axioms" || {
 		cat "$tmp/axioms" >&2
 		echo "unexpected axioms for $theorem" >&2
 		exit 1
@@ -79,12 +124,67 @@ fi
 # A failed compilation must leave the existing output alone.
 cmp "$tmp/out.ptx" "$ptx"
 
-# Regeneration must reproduce the checked-in PTX and change nothing else.
+# The kernels compiled by name: the compiler reproduces the checked-in
+# PTX, the pair checker accepts exactly that pair, and a changed PTX or
+# a changed Go source is rejected.
+kernels=(MulCols Carry MontMul MontExp MillerRabin)
+for name in "${kernels[@]}"; do
+	entry=$(echo "$name" | tr A-Z a-z)
+	ksrc=src/math/big/_gen/kernels/$entry.go
+	kptx=src/math/big/$entry.ptx
+	"$go" tool gompile -func "$name" -o "$tmp/$entry.ptx" "$ksrc"
+	cmp "$tmp/$entry.ptx" "$kptx"
+	"$checker" -func "$name" "$tmp/$entry.ptx" "$ksrc"
+
+	# Turn the first store into a load of the same cell.
+	sed '0,/st.global.u32 \[%a\], \(%r[0-9]*\);/s//ld.global.u32 \1, [%a];/' "$kptx" >"$tmp/broken.ptx"
+	if cmp -s "$kptx" "$tmp/broken.ptx"; then
+		echo "$name: PTX mutation did not apply" >&2
+		exit 1
+	fi
+	if "$checker" -func "$name" "$tmp/broken.ptx" "$ksrc"; then
+		echo "$name: checker accepted a dropped store" >&2
+		exit 1
+	fi
+	sed '0,/ + /s// - /' "$ksrc" >"$tmp/broken.go"
+	if cmp -s "$ksrc" "$tmp/broken.go"; then
+		echo "$name: source mutation did not apply" >&2
+		exit 1
+	fi
+	if "$go" tool gompile -func "$name" -o "$tmp/$entry.ptx" "$tmp/broken.go"; then
+		echo "$name: compiler accepted a different Go program" >&2
+		exit 1
+	fi
+	cmp "$tmp/$entry.ptx" "$kptx"
+done
+
+# Regeneration must recreate every checked-in PTX and change nothing
+# else. Each file is first made stale, so that a generator that leaves
+# its output alone does not pass.
 status() { git status --porcelain 2>/dev/null || true; }
 before=$(status)
+all=(add256 mulcols carry montmul montexp millerrabin)
+restore() {
+	for entry in "${all[@]}"; do
+		if [ -f "$tmp/keep/$entry.ptx" ]; then
+			cp "$tmp/keep/$entry.ptx" "src/math/big/$entry.ptx"
+		fi
+	done
+	rm -rf "$tmp"
+}
+mkdir "$tmp/keep"
+trap restore EXIT
+for entry in "${all[@]}"; do
+	cp -p "src/math/big/$entry.ptx" "$tmp/keep/$entry.ptx"
+done
 for i in 1 2; do
+	for entry in "${all[@]}"; do
+		echo '// stale' >>"src/math/big/$entry.ptx"
+	done
 	"$go" generate -run gompile math/big
-	cmp "$tmp/out.ptx" "$ptx"
+	for entry in "${all[@]}"; do
+		cmp "$tmp/keep/$entry.ptx" "src/math/big/$entry.ptx"
+	done
 done
 if [ "$before" != "$(status)" ]; then
 	echo 'regeneration changed the tree' >&2
@@ -92,7 +192,9 @@ if [ "$before" != "$(status)" ]; then
 fi
 
 if command -v ptxas >/dev/null; then
-	ptxas -arch=sm_86 "$tmp/out.ptx" -o "$tmp/out.cubin"
+	for entry in "${all[@]}"; do
+		ptxas -arch=sm_86 "src/math/big/$entry.ptx" -o "$tmp/$entry.cubin"
+	done
 	echo 'Assembled for sm_86.'
 fi
 echo 'Verified source, target, and embedded PTX.'
