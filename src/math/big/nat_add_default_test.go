@@ -12,17 +12,18 @@ import (
 	"testing"
 )
 
-func TestCUDAStub(t *testing.T) {
+// TestCUDANotSelected checks the add selected by a build without the
+// CUDA backend, and that such a build cannot claim required CUDA coverage.
+func TestCUDANotSelected(t *testing.T) {
 	if os.Getenv("GGC_REQUIRE_CUDA") == "1" {
 		t.Fatal("GGC_REQUIRE_CUDA=1 but this build does not include the CUDA backend")
 	}
-	x := nat{_M, _M, _M, _M, 99}
+	// Add in place, with room for the carry and a sentinel beyond it.
+	backing := [6]Word{_M, _M, _M, _M, 42, 99}
+	x := nat(backing[:4])
 	y := nat{1, 0, 0, 1}
-	if _, ok := x[:4].addCUDA(x[:4], y); ok || !slices.Equal(x, nat{_M, _M, _M, _M, 99}) {
-		t.Fatalf("CUDA stub changed x to %#x or reported success (ok=%t)", x, ok)
-	}
 	want := nat{0, 0, 0, 1, 1}
-	if got := x[:4].add(x[:4], y); !slices.Equal(got, want) {
-		t.Fatalf("CPU add = %#x; want %#x", got, want)
+	if got := x.add(x, y); !slices.Equal(got, want) || !slices.Equal(y, nat{1, 0, 0, 1}) || backing[5] != 99 {
+		t.Fatalf("add = %#x, y = %#x, backing = %#x; want %#x", got, y, backing, want)
 	}
 }

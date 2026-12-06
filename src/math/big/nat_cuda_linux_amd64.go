@@ -53,20 +53,21 @@ func (*cudaDriver) memcpyDtoH(dst *uint32, src uint64, size uint64) int32
 func (*cudaDriver) launchKernel(fn uintptr, gx, gy, gz, bx, by, bz, shared uint32, stream uintptr, params, extra *unsafe.Pointer) int32
 func (*cudaDriver) ctxSynchronize() int32
 
-// addCUDA attempts the four-word addition on CUDA. Do not touch z until
+// add attempts the addition of two four-word operands on CUDA and uses
+// the CPU for other sizes and on any device error. Do not touch z until
 // the device operation (including context cleanup) has succeeded: z may alias
-// either input, which the caller still needs if it falls back to the CPU.
-func (z nat) addCUDA(x, y nat) (nat, bool) {
+// either input, which the CPU still needs if the device fails.
+func (z nat) add(x, y nat) nat {
 	if len(x) != 4 || len(y) != 4 {
-		return nil, false
+		return z.addCPU(x, y)
 	}
 	sum, err := add256CUDA([4]Word(x), [4]Word(y))
 	if err != nil {
-		return nil, false
+		return z.addCPU(x, y)
 	}
 	z = z.make(len(sum))
 	copy(z, sum[:])
-	return z.norm(), true
+	return z.norm()
 }
 
 // add256CUDA performs the addition on device 0 or reports an error. It never

@@ -96,17 +96,16 @@ func (z nat) set(x nat) nat {
 
 //go:generate go tool gompile -func Add -o add256.ptx _gen/kernels/add256.go
 
-func (z nat) add(x, y nat) nat {
-	if sum, ok := z.addCUDA(x, y); ok {
-		return sum
-	}
-
+// addCPU is the portable implementation of add.
+// The build selects the definition of add, which may choose
+// another implementation for some operands.
+func (z nat) addCPU(x, y nat) nat {
 	m := len(x)
 	n := len(y)
 
 	switch {
 	case m < n:
-		return z.add(y, x)
+		return z.addCPU(y, x)
 	case m == 0:
 		// n == 0 because m >= n; result is 0
 		return z[:0]

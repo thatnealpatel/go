@@ -6,4 +6,6 @@
 
 package big
 
-func (z nat) addCUDA(x, y nat) (nat, bool) { return nil, false }
+func (z nat) add(x, y nat) nat {
+	return z.addCPU(x, y)
+}

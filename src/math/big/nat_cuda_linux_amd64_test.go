@@ -50,7 +50,7 @@ func TestCUDADeviceAdd(t *testing.T) {
 }
 
 // Run -coverprofile with just this test to observe the success-only copy
-// in addCUDA executed by Int.Add, not by a direct device call from a test.
+// in nat.add executed by Int.Add, not by a direct device call from a test.
 func TestCUDAIntAdd(t *testing.T) {
 	requireCUDA(t)
 	for _, v := range cudaAddVectors {
@@ -73,12 +73,12 @@ func TestCUDAIneligible(t *testing.T) {
 		{four, long, nat{0, 0, 0, 2, 1}},
 		{long, four, nat{0, 0, 0, 2, 1}},
 	} {
-		z := nat{42}
-		if _, ok := z.addCUDA(v.x, v.y); ok || z[0] != 42 {
-			t.Errorf("ineligible CUDA add of %d and %d words: ok=%t, z=%#x", len(v.x), len(v.y), ok, z)
+		x, y := slices.Clone(v.x), slices.Clone(v.y)
+		if got := nat(nil).add(x, y); !slices.Equal(got, v.want) {
+			t.Errorf("add(%#x, %#x) = %#x; want %#x", v.x, v.y, got, v.want)
 		}
-		if got := z.add(v.x, v.y); !slices.Equal(got, v.want) {
-			t.Errorf("CPU add(%#x, %#x) = %#x; want %#x", v.x, v.y, got, v.want)
+		if !slices.Equal(x, v.x) || !slices.Equal(y, v.y) {
+			t.Errorf("add(%#x, %#x) changed its inputs to %#x, %#x", v.x, v.y, x, y)
 		}
 	}
 }
@@ -104,16 +104,16 @@ func TestCUDAUnavailable(t *testing.T) {
 	if _, err := add256CUDA(v.x, v.y); err == nil {
 		t.Fatal("device add unexpectedly succeeded with CUDA_VISIBLE_DEVICES empty")
 	}
-	// Check the entire backing array, not just the input length.
-	backing := [6]Word{_M, _M, _M, _M, 42, 99}
-	before := backing
-	z := nat(backing[:4])
-	y := v.y
-	if _, ok := z.addCUDA(z, y[:]); ok || backing != before || y != v.y {
-		t.Fatalf("failed aliased CUDA add: ok=%t, z=%#x, y=%#x", ok, backing, y)
+	x, y := v.x, v.y
+	if got := nat(nil).add(x[:], y[:]); !slices.Equal(got, v.want[:]) || x != v.x || y != v.y {
+		t.Fatalf("fallback add(%#x, %#x) = %#x, inputs now %#x, %#x; want %#x", v.x, v.y, got, x, y, v.want)
 	}
-	if got := z.add(z, y[:]); !slices.Equal(got, v.want[:]) {
-		t.Fatalf("CPU fallback = %#x; want %#x", got, v.want)
+	// The fallback may add in place: z aliases x with room for the carry.
+	// Check the result, the other input, and the backing array beyond the result.
+	backing := [6]Word{_M, _M, _M, _M, 42, 99}
+	z := nat(backing[:4])
+	if got := z.add(z, y[:]); !slices.Equal(got, v.want[:]) || y != v.y || backing[5] != 99 {
+		t.Fatalf("aliased fallback add = %#x, y = %#x, backing = %#x; want %#x", got, y, backing, v.want)
 	}
 	checkCUDAAddAliasing(t, 32)
 }
