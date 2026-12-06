@@ -21,7 +21,7 @@ package kernels
 // reduced (< m), by word-serial Montgomery multiplication (CIOS) into its
 // scratch followed by one conditional subtraction of m.
 // Preconditions: A_t, B_t < R and A_t·B_t < m·R (for example A_t, B_t < m),
-// which keeps the accumulator below 2m; every slot number < len(p)/n; d
+// which keeps the final accumulator below 2m; every slot number < len(p)/n; d
 // is injective; no d[t] equals any a[u] or b[u]. a[t] == b[t] (squaring)
 // and sources shared between threads are allowed.
 // Footprint of thread t: reads a[t], b[t], d[t], slots a[t] and b[t], all

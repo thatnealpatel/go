@@ -31,8 +31,9 @@ package kernels
 // so A is the Montgomery form of y = x^q mod N. Comparing fully reduced
 // Montgomery forms, it accepts if y = 1 or y = N-1; otherwise it squares
 // A up to k-1 times, accepting at the first y = N-1 and rejecting at the
-// first y = 1; it rejects if neither occurs. This is one iteration of the
-// loop of nat.probablyPrimeMillerRabin with base x.
+// first y = 1; it rejects if neither occurs. This gives the result of
+// (*millerRabin).round in math/big/prime.go for base x (round tests
+// y = 1 before y = N-1 inside the loop; for N >= 3 the results agree).
 // Preconditions: N_i odd, N_i >= 3, the record values as above; every
 // candidate number < len(c)/rl; x_t < N_i; buffer lengths at least as
 // above, all < 2^32 (and 64n+k_i < 2^32).
@@ -46,8 +47,8 @@ import (
 	"testing"
 )
 
-// mrRound mirrors one iteration of the loop in
-// nat.probablyPrimeMillerRabin for odd n >= 3 and base x.
+// mrRound computes the result of (*millerRabin).round in
+// math/big/prime.go for odd n >= 3 and base x.
 func mrRound(n, x *big.Int) bool {
 	one := big.NewInt(1)
 	nm1 := new(big.Int).Sub(n, one)
