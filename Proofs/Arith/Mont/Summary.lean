@@ -88,10 +88,12 @@ Slot `Z` of `Slots` is `ONE` in `montexp.go` and `NM1` in `millerrabin.go`.
 Each theorem lists its hypotheses; they are the kernels' documented
 contracts: `m·mp ≡ -1 (mod 2^32)`, the record constants `R² mod m` and
 `R mod N` being those numbers, `x < m`, `A·B < m·R`, `N ≥ 3`, `k ≥ 1`, and
-the loop bounds `64e+3`, `64n+k` fitting in a u32. Not covered here: the
-thread guards (`ty == 0`, `tx < jobs` or `tx < pairs`), offsets and index
-arithmetic, bounds, that operand reads precede destination writes in
-memory, other threads, and how the host computes the record constants. -/
+the loop bounds `64e+3`, `64n+k` fitting in a u32. These are
+statements about the models. `Proofs/Kern/Kernels` joins them to the
+syntax trees the compiler compiles (thread guards, offsets and index
+arithmetic, bounds, other threads): `Kern.MontMul.launch`,
+`Kern.MontExp.launch`, `Kern.MillerRabin.launch`. Not covered anywhere:
+how the host computes the record constants. -/
 namespace Arith.Mont.Summary
 
 /-! ### Conventions of `Proofs/PtxProof.lean` -/

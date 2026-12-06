@@ -9,3 +9,4 @@ import Proofs.Kern.Kernels.Carry
 import Proofs.Kern.Kernels.Mul
 import Proofs.Kern.Kernels.MontMulExample
 import Proofs.Kern.Kernels.MontExpExample
+import Proofs.Kern.Kernels.MillerRabinExample

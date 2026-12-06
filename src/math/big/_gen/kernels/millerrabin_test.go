@@ -39,7 +39,8 @@ package kernels
 // above, all < 2^32 (and 64n+k_i < 2^32).
 // Footprint of thread t: reads its pair record, its candidate's whole
 // record and its scratch; writes its scratch and v[t]. Pairs may share a
-// candidate.
+// candidate. v and s must not overlap each other, p or c; p and c may
+// overlap.
 
 import (
 	"math/big"

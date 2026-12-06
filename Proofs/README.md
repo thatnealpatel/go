@@ -135,8 +135,7 @@ cross-check, not a theorem about the parser.
 ### The three-address kernels
 
 Three results exist: the compiler, the arithmetic of each kernel on a
-model, and, for every kernel but MillerRabin, the theorems that join the
-two.
+model, and the theorems that join the two.
 
 **Compiler.** For every well-formed kernel in the subset,
 `Kern.Kernel.preserved` shows that one PTX thread of the lowered kernel,
@@ -166,7 +165,7 @@ under the kernels' documented bounds:
 | MontExp | `Arith.Mont.Summary.montexp_endpoint` | For `x < m` and `R² mod m` as supplied: the result is `x^y mod m` |
 | MillerRabin | `Arith.Mont.Summary.millerrabin_endpoint` | The verdict equals `(*millerRabin).round` of `math/big/prime.go`, as transcribed, for odd `N ≥ 3` |
 
-**End to end, for four kernels.** `Proofs/Kern/Kernels` proves, over the
+**End to end, for all five kernels.** `Proofs/Kern/Kernels` proves, over the
 syntax trees that the compiler compiles, that each thread's body runs
 without a bounds fault inside its footprint and computes what the model
 computes, and carries that through the launch theorem. Each statement is
@@ -182,6 +181,7 @@ says which cells are unchanged, and that every interleaving terminates.
 | MulCols then Carry | `Kern.Mul.product`, `Kern.Mul.square` | For every job, `x_j·y_j` in `nx+ny` limbs; `x` and `y` may be one buffer |
 | MontMul | `Kern.MontMul.launch` | For `m·m' ≡ -1 (mod 2^32)`, slot numbers in range, `d` injective and disjoint from every source, and `A·B < m·R`: slot `d[t]` is below `m` and is `A·B·R⁻¹ mod m`; squaring is allowed |
 | MontExp | `Kern.MontExp.launch` | For records with `m·m' ≡ -1 (mod 2^32)`, `x < m` and `R² mod m` as supplied: output slot `t` is `x^y mod m`, for every `y` |
+| MillerRabin | `Kern.MillerRabin.launch` | For pairs naming candidate records inside `c` (pairs may share a record) and, per pair, `N·m' ≡ -1 (mod 2^32)`, `N ≥ 3`, `x < N`, `R² mod N` and `R mod N` as supplied, `k ≥ 1` and `64n+k < 2^32`: `v[t]` is 1 if `(*millerRabin).round` of `math/big/prime.go`, as transcribed, passes for `N`, `x`, `q`, `k`, and 0 otherwise; `p` and `c` are unchanged |
 
 `compiled_launch` (and `Kern.Mul.compiled_product`) state the same for
 the bytes that `compileKern` accepts and prints, and a worked launch or
@@ -193,14 +193,11 @@ non-overlapping buffers, the Montgomery constants, no host activity
 between two launches) are assumed, not derived from the grid and block
 dimensions or from the host code.
 
-**The gap for MillerRabin.** Its model in `Proofs/Arith/Mont` is a hand
-transcription. No theorem connects it to the syntax tree in
-`Proofs/Kern/Ast`: the correspondence was tested by evaluating the model
-against the Go kernel on six inputs, and the model omits the thread
-guard, the candidate indirection, offsets, index arithmetic and bounds.
-So for this kernel the arithmetic is proved for a model, preservation is
-proved for the compiled program, and "every interleaving of the
-generated PTX computes the round's verdict" is not a theorem.
+For MillerRabin the theorem is about one round as the record states it:
+that `N-1 = q·2^k`, the choice of bases, the number of rounds, the
+filters and the Lucas test are host code, and `scalarRound` is a
+transcription of `(*millerRabin).round`, not derived from the Go source.
+Nothing is claimed about primality.
 
 Also outside the proofs: the host code of `math/big` (packing, grouping,
 launch geometry, the host carry pass of the scalar multiply route, the
