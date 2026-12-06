@@ -310,19 +310,6 @@ theorem fixed_update {v : Nat → U32} {k : Nat} (hk : 13 ≤ k) (x : U32) :
 
 /-! ### Symbolic execution -/
 
-theorem loop_zero {σ : Type} (f : Nat → σ → σ) (lo : Nat) (st : σ) :
-    Arith.Mont.loop f lo 0 st = st := rfl
-theorem loop_succ {σ : Type} (f : Nat → σ → σ) (lo k : Nat) (st : σ) :
-    Arith.Mont.loop f lo (k + 1) st = f (lo + k) (Arith.Mont.loop f lo k st) := rfl
-
-/-- Looking up a variable after an assignment. Stated for variable maps
-    only, so that it does not unfold stores to memory. -/
-theorem var_update {β : Type} (f : Nat → β) (k j : Nat) (v : β) :
-    update f k v j = if j = k then v else f j := rfl
-
-theorem toNat_32 : (32 : U32).toNat = 32 := rfl
-theorem toNat_63 : (63 : U32).toNat = 63 := rfl
-
 /-- Symbolic execution of straight-line code: unfold `wp`, evaluate
     operands, and resolve every variable lookup. -/
 macro "kstep" "[" ts:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic|

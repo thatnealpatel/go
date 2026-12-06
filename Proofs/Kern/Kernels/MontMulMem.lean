@@ -31,6 +31,33 @@ theorem add_ofNat_sub_one (o : U32) {j : Nat} (hj : 1 ≤ j) :
   obtain ⟨k, rfl⟩ : ∃ k, j = k + 1 := ⟨j - 1, by omega⟩
   rw [← ofNat_succ, Nat.add_sub_cancel, ← BitVec.add_assoc, BitVec.add_sub_cancel]
 
+/-- The value of a u32 sum or product that does not wrap. -/
+theorem toNat_add_lt {a b : U32} (h : a.toNat + b.toNat < 2^32) :
+    (a + b).toNat = a.toNat + b.toNat := by
+  rw [BitVec.toNat_add]; exact Nat.mod_eq_of_lt h
+
+theorem toNat_mul_lt {a b : U32} (h : a.toNat * b.toNat < 2^32) :
+    (a * b).toNat = a.toNat * b.toNat := by
+  rw [BitVec.toNat_mul]; exact Nat.mod_eq_of_lt h
+
+theorem ofNat_toNat (a : U32) : BitVec.ofNat 32 a.toNat = a :=
+  BitVec.eq_of_toNat_eq (by rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt a.isLt)
+
+/-! ### Comparisons -/
+
+theorem cmp_lt_true {n : Nat} (a b : BitVec n) : (Cmp.eval .lt a b = true) = (a < b) := by
+  simp [Cmp.eval, BitVec.lt_def]
+theorem cmp_lt_false {n : Nat} (a b : BitVec n) : (Cmp.eval .lt a b = false) = (¬ a < b) := by
+  simp [Cmp.eval, BitVec.lt_def]
+theorem cmp_eq_true {n : Nat} (a b : BitVec n) : (Cmp.eval .eq a b = true) = (a = b) := by
+  simp [Cmp.eval]
+theorem cmp_eq_false {n : Nat} (a b : BitVec n) : (Cmp.eval .eq a b = false) = (¬ a = b) := by
+  simp [Cmp.eval]
+theorem cmp_ne_true {n : Nat} (a b : BitVec n) : (Cmp.eval .ne a b = true) = (¬ a = b) := by
+  simp [Cmp.eval]
+theorem cmp_ne_false {n : Nat} (a b : BitVec n) : (Cmp.eval .ne a b = false) = (a = b) := by
+  simp [Cmp.eval]
+
 /-! ### Spans of a buffer -/
 
 /-- Elements `o, o+1, …, o+n-1` of buffer `b` exist, and their u32 indices
@@ -145,15 +172,15 @@ theorem Triple.countFrom {env : BufEnv} {R W : Addr → Prop} {P Q : State → P
     subst this
     exact hexit σ hJ
 
-/-! ### Straight-line code
+/-! ### Loop-free code
 
-`wp` computes the weakest precondition of a block without branches or
-loops, so that a block is one proof obligation about its initial state.
-`Triple.peel` does the same for the first `k` statements of a sequence and
-leaves the rest to another rule. -/
+`wp` computes the weakest precondition of a block without loops, so that a
+block is one proof obligation about its initial state (one per path through
+its conditionals). `Triple.peel` does the same for the first `k` statements
+of a sequence and leaves the rest to another rule. -/
 
-/-- Weakest precondition of straight-line code inside the footprint `R`,
-    `W`; `False` on branches and loops. -/
+/-- Weakest precondition of loop-free code inside the footprint `R`, `W`;
+    `False` on loops. -/
 def wp (env : BufEnv) (R W : Addr → Prop) : Stmt → (State → Prop) → State → Prop
   | .skip, Q, σ => Q σ
   | .seq s t, Q, σ => wp env R W s (wp env R W t Q) σ
@@ -167,8 +194,12 @@ def wp (env : BufEnv) (R W : Addr → Prop) : Stmt → (State → Prop) → Stat
       Q (σ.set .w32 v (σ.mem (env.addr b (i.eval σ))))
   | .store b i a, Q, σ => (i.eval σ).toNat < env.len b ∧ W (env.addr b (i.eval σ)) ∧
       Q {σ with mem := update σ.mem (env.addr b (i.eval σ)) (a.eval σ)}
-  | .ifThen .., _, _ => False
-  | .ifElse .., _, _ => False
+  | .ifThen _ c a b t, Q, σ =>
+      (c.eval (a.eval σ) (b.eval σ) = true → wp env R W t Q σ) ∧
+      (c.eval (a.eval σ) (b.eval σ) = false → Q σ)
+  | .ifElse _ c a b t e, Q, σ =>
+      (c.eval (a.eval σ) (b.eval σ) = true → wp env R W t Q σ) ∧
+      (c.eval (a.eval σ) (b.eval σ) = false → wp env R W e Q σ)
   | .loop .., _, _ => False
 
 theorem Triple.wp_sound {env : BufEnv} {R W : Addr → Prop} (s : Stmt) :
@@ -184,11 +215,14 @@ theorem Triple.wp_sound {env : BufEnv} {R W : Addr → Prop} (s : Stmt) :
   | narrow => exact fun Q => Triple.narrow
   | load => exact fun Q => Triple.load
   | store => exact fun Q => Triple.store
-  | ifThen => exact fun Q σ h => h.elim
-  | ifElse => exact fun Q σ h => h.elim
+  | ifThen _ _ _ _ _ ih =>
+    exact fun Q => Triple.ifThen (.pre (fun σ h => h.1.1 h.2) (ih Q)) (fun σ h hc => h.2 hc)
+  | ifElse _ _ _ _ _ _ iht ihe =>
+    exact fun Q => Triple.ifElse (.pre (fun σ h => h.1.1 h.2) (iht Q))
+      (.pre (fun σ h => h.1.2 h.2) (ihe Q))
   | loop => exact fun Q σ h => h.elim
 
-/-- A straight-line block from an explicit precondition. -/
+/-- A loop-free block from an explicit precondition. -/
 theorem Triple.block {env : BufEnv} {R W : Addr → Prop} {P Q : State → Prop} {s : Stmt}
     (h : ∀ σ, P σ → wp env R W s Q σ) : Triple env R W P s Q :=
   .pre h (Triple.wp_sound s Q)
@@ -204,8 +238,8 @@ def wpPre (env : BufEnv) (R W : Addr → Prop) : Nat → Stmt → (State → Pro
   | k+1, .seq s t, M, σ => wp env R W s (wpPre env R W k t M) σ
   | _, _, M, σ => M σ
 
-/-- Run the first `k` statements of a sequence as straight-line code, then
-    the rest from `M`. -/
+/-- Run the first `k` statements of a sequence as loop-free code, then the
+    rest from `M`. -/
 theorem Triple.peel {env : BufEnv} {R W : Addr → Prop} {P M Q : State → Prop} (k : Nat)
     {s : Stmt} (hp : ∀ σ, P σ → wpPre env R W k s M σ)
     (h : Triple env R W M (dropStmts k s) Q) : Triple env R W P s Q := by
@@ -217,5 +251,25 @@ theorem Triple.peel {env : BufEnv} {R W : Addr → Prop} {P M Q : State → Prop
     cases s with
     | seq s t => exact Triple.seq (Triple.wp_sound s _) (ih h)
     | _ => exact h
+
+/-! ### Symbolic execution
+
+Rewrite rules for executing a block with `simp only`: the model's loops,
+variable lookups and shift counts. -/
+
+theorem loop_zero {σ : Type} (f : Nat → σ → σ) (lo : Nat) (st : σ) :
+    Arith.Mont.loop f lo 0 st = st := rfl
+theorem loop_succ {σ : Type} (f : Nat → σ → σ) (lo k : Nat) (st : σ) :
+    Arith.Mont.loop f lo (k + 1) st = f (lo + k) (Arith.Mont.loop f lo k st) := rfl
+
+/-- Looking up a variable after an assignment. Stated for variable maps
+    only, so that it does not unfold stores to memory. -/
+theorem var_update {β : Type} (f : Nat → β) (k j : Nat) (v : β) :
+    update f k v j = if j = k then v else f j := rfl
+
+theorem toNat_1 : (1 : U32).toNat = 1 := rfl
+theorem toNat_31 : (31 : U32).toNat = 31 := rfl
+theorem toNat_32 : (32 : U32).toNat = 32 := rfl
+theorem toNat_63 : (63 : U32).toNat = 63 := rfl
 
 end Kern.Mont
