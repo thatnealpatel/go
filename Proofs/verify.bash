@@ -44,6 +44,13 @@ import Proofs.PtxProof.Amd64
 #print axioms Kern.compileKern_complete
 #print axioms Kern.checked_kern_pair
 #print axioms Kern.VecAdd.launch
+#print axioms Kern.MulCols.launch
+#print axioms Kern.MulCols.compiled_launch
+#print axioms Kern.Carry.launch
+#print axioms Kern.Carry.compiled_launch
+#print axioms Kern.Mul.product
+#print axioms Kern.Mul.square
+#print axioms Kern.Mul.compiled_product
 #print axioms Arith.Mul.Summary.mulcols_thread_contract
 #print axioms Arith.Mul.Summary.carry_product
 #print axioms Arith.Mul.Summary.product
@@ -68,6 +75,13 @@ theorems=(
 	Kern.compileKern_complete
 	Kern.checked_kern_pair
 	Kern.VecAdd.launch
+	Kern.MulCols.launch
+	Kern.MulCols.compiled_launch
+	Kern.Carry.launch
+	Kern.Carry.compiled_launch
+	Kern.Mul.product
+	Kern.Mul.square
+	Kern.Mul.compiled_product
 	Arith.Mul.Summary.mulcols_thread_contract
 	Arith.Mul.Summary.carry_product
 	Arith.Mul.Summary.product

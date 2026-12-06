@@ -36,6 +36,7 @@ generated build directory.
 | `Proofs/Kern/{Preserve,Launch,Parallel,Logic,Compile}.lean` | Single-thread preservation, launch non-interference, footprint Hoare rules, byte compiler and registry |
 | `Proofs/Kern/Ast/`, `Proofs/Kern/astgen.py` | Syntax trees of the registered kernels, and the untrusted generator that wrote them |
 | `Proofs/Arith/Mul/`, `Proofs/Arith/Mont/` | Arithmetic of the kernels on Lean models of their bodies |
+| `Proofs/Kern/Kernels/` | End-to-end theorems for MulCols and Carry: syntax tree to every interleaving of the generated PTX |
 | `Proofs/GompileVerified.lean` | `gompile-verified`, the backend `cmd/gompile` runs |
 | `Proofs/CheckPtx.lean` | `checkptx`, an independent exact-pair checker, not a second compiler |
 | `Proofs/TensorLean/` | Upstream-dependent verification; needs Mathlib and TensorLean, so it is not part of the root library (see its README) |
@@ -130,8 +131,8 @@ cross-check, not a theorem about the parser.
 
 ### The three-address kernels
 
-Three separate results exist. They are not yet joined into one theorem per
-kernel.
+Three results exist: the compiler, the arithmetic of each kernel on a
+model, and, for MulCols and Carry only, the theorems that join the two.
 
 **Compiler.** For every well-formed kernel in the subset,
 `Kern.Kernel.preserved` shows that one PTX thread of the lowered kernel,
@@ -161,15 +162,39 @@ under the kernels' documented bounds:
 | MontExp | `Arith.Mont.Summary.montexp_endpoint` | For `x < m` and `R² mod m` as supplied: the result is `x^y mod m` |
 | MillerRabin | `Arith.Mont.Summary.millerrabin_endpoint` | The verdict equals `(*millerRabin).round` of `math/big/prime.go`, as transcribed, for odd `N ≥ 3` |
 
-**The gap.** The models in `Proofs/Arith` are hand transcriptions. No
-theorem connects them to the syntax trees in `Proofs/Kern/Ast` that the
-compiler compiles: the correspondence was tested by evaluating the models
-against the Go kernels on a few inputs each, and for the Montgomery
-kernels the models omit thread guards, offsets, index arithmetic and
-bounds. So for these five kernels the arithmetic is proved for a model,
-preservation is proved for the compiled program, and the statement
-"every interleaving of the generated PTX computes the product" is not a
-theorem.
+**MulCols and Carry, end to end.** `Proofs/Kern/Kernels` proves, over the
+syntax trees that the compiler compiles, that each thread's body runs
+without a bounds fault inside its footprint and computes what the model
+computes, and carries that through the launch theorem:
+
+* `Kern.MulCols.launch`: for a launch whose threads have pairwise distinct
+  `(tx, ty)`, with valid buffers of the contract's lengths and `z`
+  overlapping neither `x` nor `y`, every complete interleaving of the
+  generated PTX threads leaves each working thread's three cells of `z`
+  equal to the exact column sum of its job's operands, and changes no
+  other cell.
+* `Kern.Carry.launch`: likewise, given column sums, each job's `nx+ny`
+  limbs are the exact product.
+* `Kern.Mul.product` and `Kern.Mul.square`: a complete MulCols launch
+  followed by a complete Carry launch on the memory it left gives, for
+  every job, `x_j·y_j` in `nx+ny` limbs; `x` and `y` may be one buffer.
+* `compiled_launch` and `Kern.Mul.compiled_product` state the same for
+  the bytes that `compileKern` accepts and prints. `launch_complete`
+  shows that a complete interleaving exists.
+
+The launch hypotheses (distinct thread coordinates, every job and column
+covered, scalar parameters, pointer parameters equal to the buffer bases,
+no host activity between the two launches) are assumed, not derived from
+the grid and block dimensions or from the host code.
+
+**The gap for MontMul, MontExp and MillerRabin.** Their models in
+`Proofs/Arith/Mont` are hand transcriptions. No theorem connects them to
+the syntax trees in `Proofs/Kern/Ast`: the correspondence was tested by
+evaluating the models against the Go kernels on a few inputs each, and
+the models omit thread guards, offsets, index arithmetic, bounds and
+aliasing. So for these three kernels the arithmetic is proved for a model,
+preservation is proved for the compiled program, and "every interleaving
+of the generated PTX computes the modular result" is not a theorem.
 
 Also outside the proofs: the host code of `math/big` (packing, grouping,
 launch geometry, the host carry pass of the scalar multiply route, the
