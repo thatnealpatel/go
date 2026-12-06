@@ -13,8 +13,18 @@ Only layout facts are assumed (`Job.Ok`).
 
 Memory is described by `Job.Mem G T Z μ`: `μ` is the initial memory except
 that the four scratch slots are the limb vectors `G`, the accumulator is
-`T` and the output slot is `Z`. Line numbers refer to
-`src/math/big/_gen/kernels/montexp.go`. -/
+`T` and the output slot is `Z`. The proof follows the kernel:
+
+* the multiplication (`mul_triple`) is `montMulCore` on the selected
+  slots, as in `MontMulBody.lean` but with operands and destination in the
+  scratch, where the destination may be an operand;
+* the selection of operands and the exponent scanner are executed path by
+  path and agree with `expSel`; one iteration of the main loop is
+  `expStep` (`step_triple`), and the scanner invariant of the model
+  (`Ok.scan`) keeps the exponent loads in bounds;
+* the set-up loop is `expInitStep`, and the copy-out loop writes slot `A`.
+
+Line numbers refer to `src/math/big/_gen/kernels/montexp.go`. -/
 namespace Kern.MontExp
 open Arith.Mont (Limbs upd macStep macPhase redStep redPhase outerStep subStep finish montMulCore
   Slot Slots Scan Sel MulFn mulStep scanStep ScanInv expSel expStep expInitStep ExpSt montExp)
@@ -35,7 +45,8 @@ def put (G : Slot → Limbs) (p : Slot) (v : Limbs) : Slot → Limbs :=
 
 theorem put_same (G : Slot → Limbs) (p : Slot) (v : Limbs) : put G p v p = v := ite_eq_left rfl
 
-theorem put_put (G : Slot → Limbs) (p : Slot) (v v' : Limbs) : put (put G p v) p v' = put G p v' := by
+theorem put_put (G : Slot → Limbs) (p : Slot) (v v' : Limbs) :
+    put (put G p v) p v' = put G p v' := by
   funext q; unfold put; split <;> rfl
 
 theorem put_self (G : Slot → Limbs) (p : Slot) : put G p (G p) = G := by
@@ -553,7 +564,7 @@ section Mul
 variable (ok : J.Ok) (vk vops vlast : U32) (q : Sel) (G : Slot → Limbs) (Z : Limbs)
 include ok
 
-/-- Lines 122-133, the body of the multiply-accumulate loop. -/
+/-- Lines 124-135, the body of the multiply-accumulate loop. -/
 def macBody : Stmt :=
   .bin .w32 «ix» .add (.var «pa») (.var «j2») ;;
   .load «w» «s» (.var «ix») ;;
@@ -597,7 +608,7 @@ theorem mac_loop (T : Limbs) (vbw : U64) (vi : U32) :
   · intro σ ⟨hV, hi, hbw, hjv, hc, hm⟩
     exact ⟨hV, hi, hbw, hc, hm⟩
 
-/-- Lines 150-162, the body of the reduction loop. -/
+/-- Lines 153-165, the body of the reduction loop. -/
 def redBody : Stmt :=
   .bin .w32 «ix» .add (.var «mo») (.var «j3») ;;
   .load «w» «c» (.var «ix») ;;
@@ -646,7 +657,7 @@ theorem red_loop (hN : 1 ≤ J.N) (T : Limbs) (vuw vth c0 : U64) (vi : U32) :
   · intro σ ⟨hV, hi, huw, hth, hjv, hc, hm⟩
     exact ⟨hV, hi, huw, hth, hc, hm⟩
 
-/-- Lines 118-173, the body of the outer loop. -/
+/-- Lines 119-176, the body of the outer loop. -/
 def outerBody : Stmt :=
   .bin .w32 «ix» .add (.var «pb») (.var «i») ;;
   .load «w» «s» (.var «ix») ;;
@@ -762,7 +773,7 @@ theorem zero_loop (T : Limbs) :
   · intro σ ⟨hV, hjv, hm⟩
     exact ⟨hV, hm⟩
 
-/-- Lines 176-187, the body of the trial subtraction. -/
+/-- Lines 180-191, the body of the trial subtraction. -/
 def subBody : Stmt :=
   .bin .w32 «ix» .add (.var «to») (.var «j4») ;;
   .load «w» «s» (.var «ix») ;;
@@ -806,7 +817,7 @@ theorem sub_loop (T D : Limbs) :
   · intro σ ⟨hV, hjv, hbr, hm⟩
     exact ⟨hV, hbr, hm⟩
 
-/-- Lines 192-195, the body of the copy-back loop. -/
+/-- Lines 197-200, the body of the copy-back loop. -/
 def copyBody : Stmt :=
   .bin .w32 «ix» .add (.var «to») (.var «j5») ;;
   .load «w» «s» (.var «ix») ;;
@@ -839,7 +850,7 @@ theorem copy_loop (T D : Limbs) :
   · intro σ ⟨hV, hjv, hm⟩
     exact ⟨hV, hm⟩
 
-/-- Lines 175-197: trial subtraction and conditional copy-back. -/
+/-- Lines 178-202: trial subtraction and conditional copy-back. -/
 def finishCode : Stmt :=
   .assign .w64 «br» (.lit 0) ;;
   .loop «j4» (.var «zero») (.var «n») subBody ;;
@@ -866,8 +877,8 @@ theorem finish_triple (T D : Limbs) :
   · have e : finish T J.M J.N D = Arith.Mont.loop (fun j d => upd d j (T j)) 0 J.N
         (Arith.Mont.loop (subStep T J.M) 0 J.N (D, 0)).1 := ite_eq_left hlt
     rw [e]
-    refine Triple.ifThen (.pre (fun σ h => ⟨h.1.1, h.1.2.2.2⟩) (copy_loop ok vk vops vlast q G Z T _))
-      ?_
+    refine Triple.ifThen
+      (.pre (fun σ h => ⟨h.1.1, h.1.2.2.2⟩) (copy_loop ok vk vops vlast q G Z T _)) ?_
     intro σ ⟨hV, hw, hu, hm⟩ hc
     simp only [Opd.eval_var32, hw, hu, cmp_lt_false] at hc
     exact absurd hlt hc
@@ -879,7 +890,7 @@ theorem finish_triple (T D : Limbs) :
     simp only [Opd.eval_var32, hw, hu, cmp_lt_true] at hc
     exact absurd hc hlt
 
-/-- Lines 115-197: one multiplication. -/
+/-- Lines 115-202: one multiplication. -/
 def mulCode : Stmt :=
   .loop «j1» (.var «to») (.var «te») (.store «s» (.var «j1») (.lit 0)) ;;
   .loop «i» (.var «zero») (.var «n») outerBody ;;
@@ -940,7 +951,7 @@ theorem expSel_sc (y : Limbs) (vlast vk : U32) (sc : Scan) :
       · rw [ite_eq_right h4, ite_eq_right (fun h : _ ∧ _ ∧ _ => h4 h.2.2)]
     · rw [ite_eq_right h3, ite_eq_right (fun h : _ ∧ _ ∧ _ => h3 h.2.1)]
 
-/-! ### The main loop (lines 78-203) -/
+/-! ### The main loop (lines 79-204) -/
 
 /-- The scratch slots after the set-up loop and `s[oo] = 1`. -/
 def init (J : Job) : Slots :=
@@ -1009,7 +1020,7 @@ theorem Ok.scan (ok : J.Ok) (j : Nat) (hj : j ≤ 64 * J.E + 3) :
       have e : 32 * J.E - (j + 1 - 1) / 2 = 32 * J.E - (j - 1) / 2 := by omega
       rw [e]; exact ih
 
-/-- Lines 80-113: choose the operands of this iteration. -/
+/-- Lines 81-113: choose the operands of this iteration. -/
 def selCode : Stmt :=
   .ifElse .w32 .lt (.var «k») (.lit 2) (
     .assign .w32 «pb» (.var «yo») ;;
@@ -1045,7 +1056,7 @@ def selCode : Stmt :=
     )
   )
 
-/-- Lines 79-203, the body of the main loop. -/
+/-- Lines 80-203, the body of the main loop. -/
 def stepCode : Stmt :=
   .assign .w32 «act» (.lit 1) ;;
   selCode ;;
@@ -1245,7 +1256,7 @@ theorem init_loop (ok : J.Ok) (Z : Limbs) :
   · intro σ ⟨hF, h1, h2, h3, hjv, hm⟩
     exact ⟨hF, h1, h2, h3, hm⟩
 
-/-- Lines 205-210, the body of the copy-out loop. -/
+/-- Lines 207-210, the body of the copy-out loop. -/
 def outBody : Stmt :=
   .bin .w32 «ix» .add (.var «ao») (.var «j6») ;;
   .load «w» «s» (.var «ix») ;;
@@ -1276,7 +1287,7 @@ theorem out_loop (ok : J.Ok) (G : Slot → Limbs) (T Z : Limbs) :
   · intro σ ⟨hF, hzo, hjv, hm⟩
     exact hm
 
-/-- Lines 40-210: what a thread with a job executes. -/
+/-- Lines 44-211: what a thread with a job executes. -/
 def active : Stmt :=
   .bin .w32 «rl» .mul (.var «n») (.lit 3) ;;
   .bin .w32 «rl» .add (.var «rl») (.var «e») ;;

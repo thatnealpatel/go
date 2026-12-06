@@ -8,8 +8,9 @@ The arithmetic model of `Proofs/Arith/Mont` works on limb vectors
 address. This file relates the two: a run of consecutive elements of a
 buffer (`Span`), its cells (`InSpan`), its contents as a limb vector
 (`limbs`), and when cells are different. It also has the counted-loop rule
-in the form the kernel loops use. Nothing here mentions a particular
-kernel. The names live in `Kern.Mont`, for the Montgomery kernels. -/
+in the form the kernel loops use, and the weakest precondition of
+loop-free code with the rewrite rules to execute it symbolically. Nothing
+here mentions a particular kernel. The names live in `Kern.Mont`, for the Montgomery kernels. -/
 namespace Kern.Mont
 open Arith.Mont (Limbs upd)
 
