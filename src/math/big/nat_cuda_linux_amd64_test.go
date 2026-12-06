@@ -29,6 +29,13 @@ func TestMain(m *testing.M) {
 }
 
 func cudaTestMain(m *testing.M) int {
+	// The experimental routes are off in production code because no
+	// crossover has been measured. The test binary turns them on, so that
+	// tests and benchmarks reach the device, or its fallback without one.
+	if os.Getenv("GGC_CUDA_ROUTES") != "0" {
+		cudaMulEnabled = true
+		cudaBatchEnabled = true
+	}
 	if os.Getenv("GGC_CUDA_WARM") != "1" {
 		return m.Run()
 	}
