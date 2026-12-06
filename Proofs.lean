@@ -5,3 +5,5 @@ import Proofs.Kern.Example
 import Proofs.Arith.Mul.Summary
 import Proofs.Arith.Mont.Summary
 import Proofs.Kern.Kernels.MulCols
+import Proofs.Kern.Kernels.Carry
+import Proofs.Kern.Kernels.Mul

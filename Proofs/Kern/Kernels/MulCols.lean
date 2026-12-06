@@ -234,14 +234,7 @@ theorem body_triple (env : BufEnv) (cx cy cnx cny cjobs : U32) (m : Memory)
     rw [MulCols.thread_idle _ _ _ _ _ _ _ _ (fun h => hty h.1)]
     exact Result.init env «z» _ m
 
-/-! ### The launch -/
-
-/-- Every thread is passed the scalars `nx`, `ny`, `jobs` (parameters 3, 4
-    and 5, after the three buffers). -/
-structure Params (cfg : Nat → Config) (N : Nat) (nx ny jobs : U32) : Prop where
-  nx : ∀ i, i < N → (cfg i).param32 3 = nx
-  ny : ∀ i, i < N → (cfg i).param32 4 = ny
-  jobs : ∀ i, i < N → (cfg i).param32 5 = jobs
+/-! ### What the result memory holds -/
 
 section
 variable {env : BufEnv} {tx ty nx ny jobs : U32}
@@ -269,7 +262,70 @@ private theorem rcell (c : Contract env nx ny jobs) {a : Addr}
   · exact .inl ⟨_, by rw [toNat_ofNat_lt (by omega)]; omega, h⟩
   · exact .inr ⟨_, by rw [toNat_ofNat_lt (by omega)]; omega, h⟩
 
+/-- In the memory `m'` that a working thread leaves from `m`, the three
+    cells `z[3*(ty*nc+tx) ..+3]` decode to column `tx` of the product of
+    operands `ty` of `x` and `y` in `m`: `Σ x_ty[i]·y_ty[tx-i]`, exactly
+    (`Arith.Mul.Summary.mulcols_thread_contract`). -/
+theorem column_of_result (c : Contract env nx ny jobs) (act : Active tx ty nx ny jobs)
+    {m m' : Memory}
+    (h : Result env «z» (Writes env tx ty nx ny jobs) m
+      (MulCols.thread tx ty (buf env m «z») (buf env m «x») (buf env m «y») nx ny jobs) m') :
+    decode (cells (buf env m' «z») (3 * (ty.toNat * (nx.toNat + ny.toNat - 1) + tx.toNat)) 3) =
+      colSum (job (buf env m «x») ty.toNat nx.toNat) (job (buf env m «y») ty.toNat ny.toNat)
+        nx.toNat ny.toNat tx.toNat := by
+  have cell : ∀ r, r < 3 →
+      buf env m' «z» (3 * (ty.toNat * (nx.toNat + ny.toNat - 1) + tx.toNat) + r) =
+      MulCols.thread tx ty (buf env m «z») (buf env m «x») (buf env m «y») nx ny jobs
+        (3 * (ty.toNat * (nx.toNat + ny.toNat - 1) + tx.toNat) + r) := by
+    intro r hr
+    obtain ⟨e, lt⟩ := zcell c act hr
+    have := h.cells (BitVec.ofNat 32 _) (by rw [e]; exact lt)
+    rwa [e] at this
+  obtain ⟨hv, _⟩ := Summary.mulcols_thread_contract tx ty (buf env m «z») (buf env m «x»)
+    (buf env m «y») nx ny jobs _ c.lenz c.bz act.1 act.2
+  rw [decode_cells3, ← Nat.add_zero (3 * _), cell 0 (by omega), cell 1 (by omega),
+    cell 2 (by omega)]
+  exact hv
+
+/-- **Source level, value.** A working thread leaves its column in its
+    three cells of `z` and changes nothing outside `Writes`. -/
+theorem body_column (env : BufEnv) (cx cy cnx cny cjobs : U32) (m : Memory)
+    (c : Contract env cnx cny cjobs) (act : Active cx cy cnx cny cjobs) :
+    Triple env (Reads env cx cy cnx cny cjobs) (Writes env cx cy cnx cny cjobs)
+      (Entry cx cy cnx cny cjobs m) body
+      (fun σ =>
+        decode (cells (buf env σ.mem «z»)
+            (3 * (cy.toNat * (cnx.toNat + cny.toNat - 1) + cx.toNat)) 3) =
+          colSum (job (buf env m «x») cy.toNat cnx.toNat) (job (buf env m «y») cy.toNat cny.toNat)
+            cnx.toNat cny.toNat cx.toNat ∧
+        ∀ a, ¬ Writes env cx cy cnx cny cjobs a → σ.mem a = m a) :=
+  (body_triple env cx cy cnx cny cjobs m c).post
+    (fun _ h => ⟨column_of_result c act h, h.frame⟩)
+
+/-- **Source level, idle.** A thread without work (`ty ≥ jobs` or
+    `tx ≥ nc`) loads nothing, stores nothing and leaves the memory as it was. -/
+theorem body_idle (env : BufEnv) (cx cy cnx cny cjobs : U32) (m : Memory)
+    (c : Contract env cnx cny cjobs) (idle : ¬ Active cx cy cnx cny cjobs) :
+    Triple env (fun _ => False) (fun _ => False) (Entry cx cy cnx cny cjobs m) body
+      (fun σ => σ.mem = m) :=
+  ((body_triple env cx cy cnx cny cjobs m c).mono (fun _ h => idle h.1)
+    (fun _ h => idle h.1)).post (fun _ h => funext fun a => h.frame a (fun hw => idle hw.1))
+
 end
+
+/-! ### The launch -/
+
+/-- Every thread is passed the scalars `nx`, `ny`, `jobs` (parameters 3, 4
+    and 5, after the three buffers). -/
+structure Params (cfg : Nat → Config) (N : Nat) (nx ny jobs : U32) : Prop where
+  nx : ∀ i, i < N → (cfg i).param32 3 = nx
+  ny : ∀ i, i < N → (cfg i).param32 4 = ny
+  jobs : ∀ i, i < N → (cfg i).param32 5 = jobs
+
+/-- The launch covers the work: every column of every job has a thread. -/
+def Covers (cfg : Nat → Config) (N : Nat) (nx ny jobs : U32) : Prop :=
+  ∀ j k, j < jobs.toNat → k < nx.toNat + ny.toNat - 1 →
+    ∃ i, i < N ∧ (cfg i).ty.toNat = j ∧ (cfg i).tx.toNat = k
 
 section
 variable {env : BufEnv} {cfg : Nat → Config} {N : Nat} {L₀ : Launch Thread} {nx ny jobs : U32}
@@ -285,6 +341,7 @@ private abbrev Q (env : BufEnv) (cfg : Nat → Config) (nx ny jobs : U32) (m : M
     (MulCols.thread (cfg i).tx (cfg i).ty (buf env m «z») (buf env m «x») (buf env m «y»)
       nx ny jobs) m'
 
+/-- Each thread alone, from the entry state of the launch: `body_triple`. -/
 private theorem alone (c : Contract env nx ny jobs) (p : Params cfg N nx ny jobs) (i : Nat)
     (hi : i < N) :
     kernel.Alone env cfg L₀ (R env cfg nx ny jobs) (W env cfg nx ny jobs)
@@ -337,24 +394,83 @@ theorem launch (ready : kernel.Ready env cfg N L₀) (c : Contract env nx ny job
   obtain ⟨hres, hframe⟩ := (hl h).2.2 done
   refine ⟨fun i hi act => ?_, hframe⟩
   obtain ⟨m', hm', hagree⟩ := hres i hi
-  have cell : ∀ r, r < 3 →
-      buf env L.mem «z»
-        (3 * ((cfg i).ty.toNat * (nx.toNat + ny.toNat - 1) + (cfg i).tx.toNat) + r) =
-      MulCols.thread (cfg i).tx (cfg i).ty (buf env L₀.mem «z») (buf env L₀.mem «x»)
-        (buf env L₀.mem «y») nx ny jobs
-        (3 * ((cfg i).ty.toNat * (nx.toNat + ny.toNat - 1) + (cfg i).tx.toNat) + r) := by
-    intro r hr
-    obtain ⟨e, lt⟩ := zcell c act hr
-    have := hm'.cells (BitVec.ofNat 32 _) (by rw [e]; exact lt)
-    rw [e] at this
-    show L.mem (env.addr «z» (BitVec.ofNat 32 _)) = _
-    rw [hagree _ (.inr ⟨act, r, hr, rfl⟩), this]
-  obtain ⟨hv, _⟩ := Summary.mulcols_thread_contract (cfg i).tx (cfg i).ty (buf env L₀.mem «z»)
-    (buf env L₀.mem «x») (buf env L₀.mem «y») nx ny jobs _ c.lenz c.bz act.1 act.2
-  rw [decode_cells3, ← Nat.add_zero (3 * _), cell 0 (by omega), cell 1 (by omega),
-    cell 2 (by omega)]
-  exact hv
+  rw [cells_congr (z' := buf env m' «z») (fun r hr => hagree _ (.inr ⟨act, r, hr, rfl⟩))]
+  exact column_of_result c act hm'
+
+/-- With a thread for every column of every job, every column is computed. -/
+theorem launch_columns (ready : kernel.Ready env cfg N L₀) (c : Contract env nx ny jobs)
+    (p : Params cfg N nx ny jobs) (zx : env.Apart «z» «x») (zy : env.Apart «z» «y»)
+    (d : Distinct cfg N) (cov : Covers cfg N nx ny jobs) {steps : Nat} {L : Launch Thread}
+    (h : LSteps (kernel.threads cfg) N steps L₀ L)
+    (done : ∀ i, i < N → (L.thr i).halted = true) (j k : Nat) (hj : j < jobs.toNat)
+    (hk : k < nx.toNat + ny.toNat - 1) :
+    decode (cells (buf env L.mem «z») (3 * (j * (nx.toNat + ny.toNat - 1) + k)) 3) =
+      colSum (job (buf env L₀.mem «x») j nx.toNat) (job (buf env L₀.mem «y») j ny.toNat)
+        nx.toNat ny.toNat k := by
+  obtain ⟨i, hi, rfl, rfl⟩ := cov j k hj hk
+  exact (launch ready c p zx zy d h done).1 i hi ⟨hj, hk⟩
+
+/-- Under the same hypotheses no interleaving gets stuck or runs forever:
+    the number of steps is bounded, and every reachable state of the launch
+    is complete or can take a step. -/
+theorem launch_progress (ready : kernel.Ready env cfg N L₀) (c : Contract env nx ny jobs)
+    (p : Params cfg N nx ny jobs) (zx : env.Apart «z» «x») (zy : env.Apart «z» «y»)
+    (d : Distinct cfg N) :
+    ∃ bound, ∀ {n : Nat} {L : Launch Thread}, LSteps (kernel.threads cfg) N n L₀ L →
+      n ≤ bound ∧
+      ((∀ i, i < N → (L.thr i).halted = true) ∨ ∃ L', LStep (kernel.threads cfg) N L L') := by
+  obtain ⟨b, hl⟩ := kernel.launch (by decide) ready (fun i hi => alone c p i hi)
+    (disjoint c zx zy d)
+  exact ⟨b, fun h => ⟨(hl h).1, (hl h).2.1⟩⟩
+
+/-- A complete interleaving exists, so `launch` is about something. -/
+theorem launch_complete (ready : kernel.Ready env cfg N L₀) (c : Contract env nx ny jobs)
+    (p : Params cfg N nx ny jobs) (zx : env.Apart «z» «x») (zy : env.Apart «z» «y»)
+    (d : Distinct cfg N) :
+    ∃ steps L, LSteps (kernel.threads cfg) N steps L₀ L ∧
+      ∀ i, i < N → (L.thr i).halted = true := by
+  obtain ⟨_, hl⟩ := launch_progress ready c p zx zy d
+  exact exists_complete (done := fun L : Launch Thread => ∀ i, i < N → (L.thr i).halted = true) hl
 
 end
+
+/-! ### The compiler's output -/
+
+theorem mem_registry : kernel ∈ registry := by simp [registry]
+
+/-- A successful compilation under the name `MulCols` has this syntax tree's
+    Go spelling as its source and the rendering of its lowering as its
+    target, so the theorems above are about the compiler's output. -/
+theorem compiled {source target : ByteArray}
+    (h : compileKern "MulCols" source = some target) :
+    source = canonicalGo kernel ∧ target = canonicalPtx kernel := by
+  obtain ⟨k, hk, hname, -, hs, ht, -⟩ := compileKern_sound h
+  have e := lookup_complete hk
+  rw [hname, show lookup "MulCols" = some kernel from lookup_complete mem_registry] at e
+  cases e
+  exact ⟨hs, ht⟩
+
+/-- **Endpoint.** `launch` for the bytes of the compiler: a source accepted
+    under the name `MulCols` is the Go spelling of a kernel `k`, the target
+    is the PTX rendering of its lowering, and every complete interleaving
+    of a launch of that lowering computes the columns. -/
+theorem compiled_launch {source target : ByteArray}
+    (hc : compileKern "MulCols" source = some target) :
+    ∃ k : Kernel, source = canonicalGo k ∧ target = canonicalPtx k ∧
+      ∀ {env : BufEnv} {cfg : Nat → Config} {N : Nat} {L₀ : Launch Thread} {nx ny jobs : U32},
+        k.Ready env cfg N L₀ → Contract env nx ny jobs → Params cfg N nx ny jobs →
+        env.Apart «z» «x» → env.Apart «z» «y» → Distinct cfg N →
+        ∀ {steps : Nat} {L : Launch Thread}, LSteps (k.threads cfg) N steps L₀ L →
+        (∀ i, i < N → (L.thr i).halted = true) →
+        (∀ i, i < N → Active (cfg i).tx (cfg i).ty nx ny jobs →
+          decode (cells (buf env L.mem «z»)
+              (3 * ((cfg i).ty.toNat * (nx.toNat + ny.toNat - 1) + (cfg i).tx.toNat)) 3) =
+            colSum (job (buf env L₀.mem «x») (cfg i).ty.toNat nx.toNat)
+              (job (buf env L₀.mem «y») (cfg i).ty.toNat ny.toNat) nx.toNat ny.toNat
+              (cfg i).tx.toNat) ∧
+        (∀ a, (∀ i, i < N → ¬ Writes env (cfg i).tx (cfg i).ty nx ny jobs a) →
+          L.mem a = L₀.mem a) :=
+  ⟨kernel, (compiled hc).1, (compiled hc).2,
+    fun ready c p zx zy d _ _ h done => launch ready c p zx zy d h done⟩
 
 end Kern.MulCols

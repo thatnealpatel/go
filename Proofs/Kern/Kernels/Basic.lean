@@ -146,9 +146,20 @@ theorem buf_toNat (env : BufEnv) (m : Memory) (b : Nat) (i : U32) :
     buf env m b i.toNat = m (env.addr b i) := by
   simp [buf]
 
-/-- Buffers with the same base address are the same buffer. -/
-theorem buf_congr {env : BufEnv} {b c : Nat} (h : env.base b = env.base c) (m : Memory) :
-    buf env m b = buf env m c := by
+/-- Where the cell is: index `n` in bounds of a valid buffer and below `2^32`
+    is the cell at byte address `base b + 4*n`. Every cell index in the
+    theorems of this directory is of this kind. -/
+theorem buf_addr {env : BufEnv} {nb b : Nat} (valid : env.Valid nb) (hb : b < nb) {n : Nat}
+    (hn : n < env.len b) (h32 : n < 2^32) :
+    (env.addr b (BitVec.ofNat 32 n)).toNat = (env.base b).toNat + 4 * n := by
+  have e : (BitVec.ofNat 32 n).toNat = n := by
+    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt h32
+  rw [env.addr_toNat valid hb (by rw [e]; exact hn), e]
+
+/-- Buffers with the same base address, also of two kernels, are the same
+    cells. -/
+theorem buf_base {env env' : BufEnv} {b b' : Nat} (h : env.base b = env'.base b') (m : Memory) :
+    buf env m b = buf env' m b' := by
   funext n; simp [buf, BufEnv.addr, h]
 
 /-- A cell index below `2^32` as a `uint32`. -/
@@ -221,5 +232,29 @@ theorem decode_cells3 (c : Buf) (b : Nat) :
 /-- The threads of a launch have pairwise different coordinates `(tx, ty)`. -/
 def Distinct (cfg : Nat → Ptx.Config) (N : Nat) : Prop :=
   ∀ i j, i < N → j < N → i ≠ j → ¬ ((cfg i).tx = (cfg j).tx ∧ (cfg i).ty = (cfg j).ty)
+
+/-- A launch whose interleavings are bounded and never stuck has a complete
+    interleaving. -/
+theorem exists_complete {τ : Type} {S : Nat → System τ} {N : Nat} {L₀ : Launch τ}
+    {done : Launch τ → Prop} {bound : Nat}
+    (h : ∀ {n : Nat} {L : Launch τ}, LSteps S N n L₀ L →
+      n ≤ bound ∧ (done L ∨ ∃ L', LStep S N L L')) :
+    ∃ n L, LSteps S N n L₀ L ∧ done L := by
+  have key : ∀ k n L, LSteps S N n L₀ L → bound - n ≤ k →
+      ∃ n' L', LSteps S N n' L₀ L' ∧ done L' := by
+    intro k
+    induction k with
+    | zero =>
+      intro n L hs hk
+      obtain ⟨hn, hd | ⟨L', hstep⟩⟩ := h hs
+      · exact ⟨n, L, hs, hd⟩
+      · have := (h (hs.trans (.step hstep .refl))).1
+        omega
+    | succ k ih =>
+      intro n L hs hk
+      obtain ⟨hn, hd | ⟨L', hstep⟩⟩ := h hs
+      · exact ⟨n, L, hs, hd⟩
+      · exact ih (n + 1) L' (hs.trans (.step hstep .refl)) (by omega)
+  exact key bound 0 L₀ .refl (by omega)
 
 end Kern
