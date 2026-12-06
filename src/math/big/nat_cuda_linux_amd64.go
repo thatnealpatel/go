@@ -15,12 +15,17 @@ var add256PTX string
 // cudaAddRoute counts device sums published by nat.add.
 var cudaAddRoute = &cudaRoute{name: "nat.add"}
 
+// cudaAddEnabled enables the four-word route of nat.add, the integration
+// control of the cuda build. The cuda test binary can turn it off, so
+// that the CPU stages of other benchmarks do not pay for it.
+var cudaAddEnabled = true
+
 // add attempts the addition of two four-word operands on CUDA and uses
 // the CPU for other sizes and on any device error. Do not touch z until
 // the device operation (including context cleanup) has succeeded: z may alias
 // either input, which the CPU still needs if the device fails.
 func (z nat) add(x, y nat) nat {
-	if len(x) != 4 || len(y) != 4 {
+	if len(x) != 4 || len(y) != 4 || !cudaAddEnabled {
 		return z.addCPU(x, y)
 	}
 	sum, err := add256CUDA([4]Word(x), [4]Word(y))

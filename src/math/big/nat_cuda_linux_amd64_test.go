@@ -36,6 +36,13 @@ func cudaTestMain(m *testing.M) int {
 		cudaMulEnabled = true
 		cudaBatchEnabled = true
 	}
+	// GGC_CUDA_ADD=0 keeps four-word additions on the CPU. Benchmarks of
+	// the other routes use it: at 256 bits their CPU stages (and the
+	// serial and workers cases) would otherwise make a device call for
+	// every four-word addition.
+	if os.Getenv("GGC_CUDA_ADD") == "0" {
+		cudaAddEnabled = false
+	}
 	if os.Getenv("GGC_CUDA_SIMULATOR") == "1" {
 		// The simulator runs one PTX thread at a time, and MulCols does
 		// quadratic work: cap the scalar route at the products that the
@@ -87,6 +94,15 @@ func requireCUDA(t *testing.T) {
 	t.Helper()
 	if os.Getenv("GGC_REQUIRE_CUDA") != "1" {
 		t.Skip("set GGC_REQUIRE_CUDA=1 to require a CUDA device")
+	}
+}
+
+// requireCUDAAdd skips a test of the four-word add route when the run
+// turned it off.
+func requireCUDAAdd(t *testing.T) {
+	t.Helper()
+	if !cudaAddEnabled {
+		t.Skip("GGC_CUDA_ADD=0")
 	}
 }
 
@@ -166,6 +182,7 @@ func TestCUDADeviceAdd(t *testing.T) {
 // not a direct device call from a test, to publish a device sum.
 func TestCUDAIntAdd(t *testing.T) {
 	requireCUDA(t)
+	requireCUDAAdd(t)
 	// checkCUDAAddAliasing(t, n) makes 5n eligible additions.
 	requirePublished(t, cudaAddRoute, uint64(len(cudaAddVectors)+5*4), func() {
 		for _, v := range cudaAddVectors {
@@ -183,6 +200,7 @@ func TestCUDAIntAdd(t *testing.T) {
 // warm session if one is held.
 func TestCUDAIntAddConcurrent(t *testing.T) {
 	requireCUDA(t)
+	requireCUDAAdd(t)
 	const goroutines, adds = 8, 16
 	v := cudaAddVectors[3]
 	want := nat(v.want[:]).norm()
@@ -448,6 +466,7 @@ func TestCUDASessionFault(t *testing.T) {
 // warm session it would otherwise wait for the session that is running it.
 func TestCUDASessionReentry(t *testing.T) {
 	requireCUDA(t)
+	requireCUDAAdd(t)
 	x := new(Int).Lsh(NewInt(1), 256)
 	x.Sub(x, NewInt(1)) // four Words: Int.Add would use the device
 	want := new(Int).Lsh(x, 1)

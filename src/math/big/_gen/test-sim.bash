@@ -31,6 +31,7 @@ trap 'rm -rf "$dir"' EXIT
 echo 'cudasim unit checks passed'
 
 export CC=/bin/false CGO_ENABLED=bindings GOEXPERIMENT=runtimecgopurego,cgobindings GOTOOLCHAIN=local
+unset GGC_CUDA_ROUTES GGC_CUDA_ADD GGC_CUDA_MUL_CARRY
 export GGC_REQUIRE_CUDA=1 GGC_CUDA_SIMULATOR=1 LD_LIBRARY_PATH="$dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 for warm in 0 1; do

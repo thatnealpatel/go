@@ -15,7 +15,7 @@ export GOROOT
 go="$GOROOT/bin/go"
 export CC=/bin/false CGO_ENABLED=bindings GOEXPERIMENT=runtimecgopurego,cgobindings GOTOOLCHAIN=local GGC_REQUIRE_CUDA=1
 # TestCUDADevice fails on the simulator unless a run declares it.
-unset GGC_CUDA_SIMULATOR GGC_CUDA_WARM
+unset GGC_CUDA_SIMULATOR GGC_CUDA_WARM GGC_CUDA_ROUTES GGC_CUDA_ADD GGC_CUDA_MUL_CARRY
 
 # Tests that must run and pass, with cold and with warm sessions. A route
 # that claims the GPU adds here the test requiring that its public or batch
@@ -65,4 +65,15 @@ for warm in 0 1; do
 		printf '%s\n' "$out" | grep -q "^--- PASS: $t (" || { echo "$t did not pass (GGC_CUDA_WARM=$warm)" >&2; exit 1; }
 	done
 done
-echo 'CUDA acceptance passed against the loaded hardware driver, cold and warm, including native Int.Add dispatch.'
+
+# NVIDIA's assembler is optional: the driver has already compiled each PTX
+# file that a required test loaded.
+if command -v ptxas >/dev/null; then
+	for ptx in "$GOROOT"/src/math/big/*.ptx; do
+		ptxas -arch=sm_86 "$ptx" -o /dev/null
+	done
+	echo 'ptxas assembled every PTX file for sm_86.'
+else
+	echo 'ptxas is not on PATH: the PTX files were not assembled offline.'
+fi
+echo 'CUDA acceptance passed against the loaded hardware driver, cold and warm: every required route published device results.'
