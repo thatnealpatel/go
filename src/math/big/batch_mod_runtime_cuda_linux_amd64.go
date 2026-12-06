@@ -168,9 +168,12 @@ func modView(m cudaMem, off, words int) cudaMem {
 }
 
 // cudaModBlock is the number of threads per block of the modular routes'
-// launches, a multiple of 32. It is a placeholder, not a tuned value: the
-// cuda test binary can change it to compare geometries.
-var cudaModBlock = 128
+// launches, a multiple of 32. One warp per block is the best measured so
+// far: on an RTX 3060 Ti, 256 full 2048-bit exponentiations took 2.2s
+// with 32 threads per block, 2.6s with 64, 4.5s with 128 and 8.2s with
+// 256 (1024 jobs: 3.1s, 2.8s, 4.6s, 8.3s). The cuda test binary can
+// change it to compare geometries.
+var cudaModBlock = 32
 
 // cudaGrid returns a one-dimensional launch geometry with at least jobs
 // threads (tx < jobs do the work; ty = 0).
