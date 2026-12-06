@@ -263,6 +263,21 @@ func TestBinomial(t *testing.T) {
 	}
 }
 
+// BenchmarkIntAdd256 measures Add on two operands with a bit length
+// of 256, the same call whichever nat.add the build selects.
+func BenchmarkIntAdd256(b *testing.B) {
+	x, _ := new(Int).SetString("f0e1d2c3b4a5968778695a4b3c2d1e0f0123456789abcdeffedcba9876543210", 16)
+	y, _ := new(Int).SetString("8badf00ddeadbeefcafebabe0123456789abcdef0fedcba98765432100112233", 16)
+	if x.BitLen() != 256 || y.BitLen() != 256 {
+		b.Fatalf("operand bit lengths = %d, %d; want 256", x.BitLen(), y.BitLen())
+	}
+	var z Int
+	b.ReportAllocs()
+	for b.Loop() {
+		z.Add(x, y)
+	}
+}
+
 func BenchmarkBinomial(b *testing.B) {
 	var z Int
 	for i := 0; i < b.N; i++ {
