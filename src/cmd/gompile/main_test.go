@@ -18,7 +18,8 @@ import (
 // TestMain executes the test binary as a stand-in for gompile-verified
 // if GO_GOMPILETEST_IS_BACKEND is set, and runs the tests otherwise.
 // The stand-in accepts sources containing "ok" and rejects others
-// after writing partial output.
+// after writing partial output. With -func it reports the name it
+// was given in its output.
 func TestMain(m *testing.M) {
 	if os.Getenv("GO_GOMPILETEST_IS_BACKEND") != "" {
 		os.Exit(fakeBackend(os.Args[1:]))
@@ -31,6 +32,11 @@ func fakeBackend(args []string) int {
 	if width {
 		args = args[1:]
 	}
+	name := ""
+	if len(args) == 3 && args[0] == "-func" {
+		name = args[1]
+		args = args[2:]
+	}
 	if len(args) != 1 {
 		fmt.Fprintln(os.Stderr, "usage: gompile-verified [-width] SOURCE.go")
 		return 1
@@ -42,13 +48,17 @@ func fakeBackend(args []string) int {
 	}
 	if string(src) != "ok" {
 		fmt.Print("partial")
-		fmt.Fprintf(os.Stderr, "%s: not a canonical Go source for N in 1..32\n", args[0])
+		if name != "" {
+			fmt.Fprintf(os.Stderr, "%s: not a canonical Go source for kernel %s\n", args[0], name)
+		} else {
+			fmt.Fprintf(os.Stderr, "%s: not a canonical Go source for N in 1..32\n", args[0])
+		}
 		return 1
 	}
 	if width {
 		fmt.Println(8)
 	} else {
-		fmt.Print("ptx")
+		fmt.Print("ptx", name)
 	}
 	return 0
 }
@@ -109,6 +119,29 @@ func TestOutput(t *testing.T) {
 	}
 }
 
+// TestKernelOutput checks that each per-thread kernel name reaches
+// the backend. TestOutput checks that Add still runs it without -func.
+func TestKernelOutput(t *testing.T) {
+	backend := testBackend(t)
+	dir := t.TempDir()
+	src := filepath.Join(dir, "in.go")
+	output := filepath.Join(dir, "out.ptx")
+	writeFile(t, src, "ok")
+	for _, name := range []string{"MulCols", "Carry", "MontMul", "MontExp", "MillerRabin"} {
+		writeFile(t, output, "previous")
+		var stdout, stderr bytes.Buffer
+		if code := run(backend, []string{"-func", name, "-o", output, src}, &stdout, &stderr); code != 0 || stdout.Len() != 0 || stderr.Len() != 0 {
+			t.Fatalf("%s: run = %d, stdout %q, stderr %q", name, code, &stdout, &stderr)
+		}
+		if got, err := os.ReadFile(output); err != nil || string(got) != "ptx"+name {
+			t.Fatalf("%s: output = %q, %v", name, got, err)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 {
+		t.Fatalf("directory after success = %v, %v", entries, err)
+	}
+}
+
 // checkFailure runs args, expecting a diagnostic and no change to dir,
 // which contains only output with the contents "previous" and maybe src.
 func checkFailure(t *testing.T, backend, dir, output string, args []string, diag string) {
@@ -136,7 +169,8 @@ func TestRejectedSourcePreservesOutput(t *testing.T) {
 	output := filepath.Join(dir, "add.ptx")
 	writeFile(t, src, "mutated")
 	writeFile(t, output, "previous")
-	checkFailure(t, backend, dir, output, []string{"-func", "Add", "-o", output, src}, "not a canonical Go source")
+	checkFailure(t, backend, dir, output, []string{"-func", "Add", "-o", output, src}, "not a canonical Go source for N in 1..32")
+	checkFailure(t, backend, dir, output, []string{"-func", "MontMul", "-o", output, src}, "not a canonical Go source for kernel MontMul")
 }
 
 func TestMissingBackendPreservesOutput(t *testing.T) {
@@ -150,6 +184,10 @@ func TestInvalidArguments(t *testing.T) {
 	for _, args := range [][]string{
 		{"-o", "out", "in.go"},
 		{"-func", "Other", "-o", "out", "in.go"},
+		{"-func", "mulcols", "-o", "out", "in.go"},
+		{"-func", "MulCols", "in.go"},
+		{"-func", "MulCols", "-width", "in.go"},
+		{"-func", "MulCols", "-o", "out", "-width", "in.go"},
 		{"-func", "Add", "in.go"},
 		{"-func", "Add", "-o", "out"},
 		{"-func", "Add", "-o", "out", "in.go", "other.go"},

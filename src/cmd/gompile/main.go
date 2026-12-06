@@ -24,11 +24,11 @@ func main() {
 func run(backend string, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("gompile", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	fn := flags.String("func", "", "Go kernel name (Add)")
+	fn := flags.String("func", "", "Go kernel name (Add, MulCols, Carry, MontMul, MontExp, MillerRabin)")
 	output := flags.String("o", "", "output PTX path")
-	width := flags.Bool("width", false, "print the validated limb count instead of writing PTX")
+	width := flags.Bool("width", false, "print the validated limb count of Add instead of writing PTX")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "usage: go tool gompile -func Add -o path.ptx path.go")
+		fmt.Fprintln(stderr, "usage: go tool gompile -func name -o path.ptx path.go")
 		fmt.Fprintln(stderr, "       go tool gompile -func Add -width path.go")
 	}
 	if err := flags.Parse(args); err != nil {
@@ -37,13 +37,15 @@ func run(backend string, args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if *fn != "Add" || flags.NArg() != 1 || (*width && *output != "") || (!*width && *output == "") {
+	if (*fn != "Add" && !threadKernel(*fn)) || flags.NArg() != 1 || (*width && (*output != "" || *fn != "Add")) || (!*width && *output == "") {
 		flags.Usage()
 		return 2
 	}
 	argv := []string{flags.Arg(0)}
 	if *width {
 		argv = append([]string{"-width"}, argv...)
+	} else if *fn != "Add" {
+		argv = append([]string{"-func", *fn}, argv...)
 	}
 	cmd := exec.Command(backend, argv...)
 	cmd.Stderr = stderr
@@ -59,6 +61,16 @@ func run(backend string, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// threadKernel reports whether name is one of the per-thread kernels,
+// which the backend compiles by name.
+func threadKernel(name string) bool {
+	switch name {
+	case "MulCols", "Carry", "MontMul", "MontExp", "MillerRabin":
+		return true
+	}
+	return false
 }
 
 // publish runs cmd with its standard output directed to a temporary
