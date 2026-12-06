@@ -1,16 +1,25 @@
 # Proofs: restricted Go to NVIDIA PTX
 
-`cmd/gompile` compiles one Go kernel family: an unrolled chain of
-`math/bits.Add32` on 1–32 little-endian `uint32` limbs, in the exact spelling
-of `src/math/big/_gen/kernels/add256.go`. The command runs the Lean compiler
-whose semantics-preservation theorem is checked by the Lean kernel. Its
-consumer is the build-tagged `math/big` backend, which embeds the checked-in
-`src/math/big/add256.ptx`.
+`cmd/gompile` compiles two kinds of Go kernel, each recognized by its exact
+bytes in `src/math/big/_gen/kernels`:
 
-This is a **correctness result, not a speedup**. The native path handles
-addition of magnitudes that each occupy exactly four `big.Word`s on amd64,
-with a ninth u32 output for carry. It launches one CUDA thread. It does not
-offload `Mul`, arbitrary Go code, or all of `Int.Add`.
+* `Add`: an unrolled chain of `math/bits.Add32` on 1–32 little-endian
+  `uint32` limbs (`add256.go`), compiled to a one-thread kernel.
+* `MulCols`, `Carry`, `MontMul`, `MontExp`, `MillerRabin`: one thread's work
+  of a parallel kernel, written in a three-address subset of Go (`uint32`
+  and `uint64` variables, one operator per statement, buffer loads and
+  stores, `if`, counted `for`).
+
+The command runs Lean compilers whose semantics-preservation theorems are
+checked by the Lean kernel. The consumer is the build-tagged `math/big`
+backend, which embeds the checked-in `src/math/big/*.ptx`.
+
+These are **correctness results and experiments, not speedups**. No GPU has
+run this code: the device paths have been executed only on the simulated
+driver of `src/math/big/_gen/cudasim`, which is not hardware. The four-word
+`nat.add` route is the integration control and is on in a tagged build. The
+other routes (see [Experimental routes](#experimental-routes)) are off by
+default, because no crossover against the CPU has been measured.
 
 ## Layout
 
@@ -23,6 +32,10 @@ generated build directory.
 |---|---|
 | `Proofs/PtxProof.lean`, `Proofs/PtxProof/{Go,Render,Compile}.lean` | Typed source, evaluator, lowering, PTX machine, renderer, byte compiler |
 | `Proofs/PtxProof/Amd64.lean` | Host-word arithmetic endpoint |
+| `Proofs/Kern/{Source,Sem,Ptx,Lower,Render}.lean` | Three-address subset: typed syntax and Go renderer, source semantics with bounds faults, PTX machine, lowering, PTX renderer |
+| `Proofs/Kern/{Preserve,Launch,Parallel,Logic,Compile}.lean` | Single-thread preservation, launch non-interference, footprint Hoare rules, byte compiler and registry |
+| `Proofs/Kern/Ast/`, `Proofs/Kern/astgen.py` | Syntax trees of the registered kernels, and the untrusted generator that wrote them |
+| `Proofs/Arith/Mul/`, `Proofs/Arith/Mont/` | Arithmetic of the kernels on Lean models of their bodies |
 | `Proofs/GompileVerified.lean` | `gompile-verified`, the backend `cmd/gompile` runs |
 | `Proofs/CheckPtx.lean` | `checkptx`, an independent exact-pair checker, not a second compiler |
 | `Proofs/TensorLean/` | Upstream-dependent verification; needs Mathlib and TensorLean, so it is not part of the root library (see its README) |
@@ -35,16 +48,29 @@ With a built toolchain in `bin/`, Python 3, and
 ```sh
 Proofs/verify.bash               # core proofs, axiom audit, exact artifacts
 python3 Proofs/TensorLean/verify.py   # pinned upstream closure and endpoints
+src/math/big/_gen/test-sim.bash  # opt-in, simulated driver, needs a C compiler
 src/math/big/_gen/test-rtx.bash  # opt-in, needs an NVIDIA driver and device 0
+src/math/big/_gen/bench-rtx.bash # opt-in, paired benchmarks on that device
 ```
 
 `verify.bash` builds the root Lake targets, audits axioms, installs the
-backend with `src/cmd/gompile/mkbackend.bash`, compiles the canonical kernel
-with `go tool gompile`, checks both the Go and PTX bytes against Lean's
+backend with `src/cmd/gompile/mkbackend.bash`, compiles every canonical
+kernel with `go tool gompile`, checks the Go and PTX bytes against Lean's
 canonical renderings, compares the output to the PTX embedded by `math/big`,
-checks that dropping carry propagation from the Go or the PTX is rejected,
-and regenerates twice (`go generate -run gompile math/big`) with no drift.
-If `ptxas` is on PATH it also assembles the PTX for `sm_86`.
+checks that a changed Go source or a changed PTX is rejected, and
+regenerates twice (`go generate -run gompile math/big`) from deliberately
+stale files with no drift. If `ptxas` is on PATH it also assembles each PTX
+file for `sm_86`.
+
+`test-sim.bash` builds a fake `libcuda.so.1` that interprets the PTX subset
+one thread at a time, with bounds and launch-contract checks, and runs the
+tagged tests on it. It exercises the host code and the kernels' contracts.
+It is neither `ptxas` nor a GPU, and `test-rtx.bash` rejects it.
+
+`test-rtx.bash` is the hardware acceptance: each route must publish
+device-computed results, cold and warm, so a run that falls back to the CPU
+fails. `bench-rtx.bash` then runs the shared benchmarks with and without
+`-tags cuda`.
 
 Neither Lean, a C compiler, nor CUDA tools are needed to bootstrap Go or to
 build applications. Ordinary builds consume the checked-in PTX. `make.bash`
@@ -62,9 +88,15 @@ Without `cuda` the CPU path is selected at build time. In the tagged
 build, unsupported sizes and driver errors fall back to Go without
 publishing a partial result.
 
-The kernel ABI is PTX 7.1, `sm_86`, entry `add_limbs`, grid and block both
-`(1,1,1)`, three u64 device pointers in order `x[N]`, `y[N]`, `z[N+1]`, each
-pointing to u32 cells. `z` must not overlap either input.
+The Add kernel ABI is PTX 7.1, `sm_86`, entry `add_limbs`, grid and block
+both `(1,1,1)`, three u64 device pointers in order `x[N]`, `y[N]`, `z[N+1]`,
+each pointing to u32 cells. `z` must not overlap either input.
+
+The other kernels have the entry name in lower case and take their buffers
+as u64 device pointers to u32 cells, then their scalars as u32, in source
+order. A thread's coordinates are `tx = %ctaid.x*%ntid.x + %tid.x` and
+`ty = %ctaid.y`. Layouts, bounds and launch contracts are in the comment at
+the top of each `src/math/big/_gen/kernels/*_test.go`.
 
 ## What is formally verified?
 
@@ -96,10 +128,84 @@ layout. Arbitrary hardware allocation addresses are not covered by that
 theorem. The all-width parser comparison (`ParseCheck`) is an executable
 cross-check, not a theorem about the parser.
 
+### The three-address kernels
+
+Three separate results exist. They are not yet joined into one theorem per
+kernel.
+
+**Compiler.** For every well-formed kernel in the subset,
+`Kern.Kernel.preserved` shows that one PTX thread of the lowered kernel,
+started at its entry, performs the loads and stores of the source body in
+the same order and halts in the same memory, whenever the source body
+terminates without a bounds fault. `Kern.Kernel.launch` (with
+`launch_confluent` and `launch_sequential`) shows that if every thread,
+run alone, stays inside a read and a write footprint, and no thread writes
+a cell that another reads or writes, then every interleaving of the PTX
+threads terminates and all complete interleavings end in the same memory:
+each thread's result on its footprint, and the initial memory elsewhere.
+`Kern.compileKern_sound` and `compileKern_complete` tie this to the bytes:
+`gompile-verified -func NAME` succeeds exactly on the canonical Go
+rendering of the registered kernel `NAME` and prints the rendering of its
+lowering. `Kern.VecAdd.launch` is a worked example carried through all
+three steps.
+
+**Arithmetic.** `Proofs/Arith` models each kernel body statement by
+statement as a Lean function on `BitVec 32` and `BitVec 64` and proves,
+under the kernels' documented bounds:
+
+| Kernel | Endpoint | Statement |
+|---|---|---|
+| MulCols | `Arith.Mul.Summary.mulcols_thread_contract` | A thread's three stored words are the exact column sum; every index is exact and in bounds; other cells are unchanged |
+| Carry | `Arith.Mul.Summary.carry_product`, `product` | Given such columns, a job's `nx+ny` limbs are the exact product, including the top limbs |
+| MontMul | `Arith.Mont.Summary.montmul_endpoint` | For `m·m' ≡ -1 (mod 2^32)` and `A·B < m·R`: the result is below `m` and is `A·B·R⁻¹ mod m`; no u64 intermediate wraps |
+| MontExp | `Arith.Mont.Summary.montexp_endpoint` | For `x < m` and `R² mod m` as supplied: the result is `x^y mod m` |
+| MillerRabin | `Arith.Mont.Summary.millerrabin_endpoint` | The verdict equals `(*millerRabin).round` of `math/big/prime.go`, as transcribed, for odd `N ≥ 3` |
+
+**The gap.** The models in `Proofs/Arith` are hand transcriptions. No
+theorem connects them to the syntax trees in `Proofs/Kern/Ast` that the
+compiler compiles: the correspondence was tested by evaluating the models
+against the Go kernels on a few inputs each, and for the Montgomery
+kernels the models omit thread guards, offsets, index arithmetic and
+bounds. So for these five kernels the arithmetic is proved for a model,
+preservation is proved for the compiled program, and the statement
+"every interleaving of the generated PTX computes the product" is not a
+theorem.
+
+Also outside the proofs: the host code of `math/big` (packing, grouping,
+launch geometry, the host carry pass of the scalar multiply route, the
+Montgomery constants, the product tree and its failure isolation), which
+is tested against the CPU paths; the memory model's assumption of aligned,
+non-wrapping, sequentially consistent cells; and acceptance of the PTX by
+`ptxas` or the driver. The pinned TensorLean parser accepts the five files;
+there is no TensorLean semantic bridge for them.
+
 Neither proof establishes refinement to NVIDIA hardware. The interpretation
 of rendered Go and PTX syntax, the Lean native compiler and host I/O,
 pointer packing, driver calls and scheduling, NVIDIA JIT and SASS execution,
 and the Go runtime remain trust boundaries.
+
+## Experimental routes
+
+In a tagged build these package-private routes exist and are **off** unless
+`cudaMulEnabled` or `cudaBatchEnabled` is set; the cuda test binary sets
+both (`GGC_CUDA_ROUTES=0` keeps them off). Each has a CPU implementation
+selected by build constraint in the default build, differential tests
+against the scalar API, and a shared benchmark with identical names in both
+builds.
+
+| Route | Device work | Kernels |
+|---|---|---|
+| `nat.mul`, `nat.sqr` (1024 Words and up) | One product, a thread per column; carries on the host or on the device | MulCols, Carry |
+| `mulBatch`; `mulPairsBatch` | Many full products; `(a·b)·(c·d)` with the inner products kept on the device | MulCols, Carry |
+| `expBatch` | `x^y mod m` for odd `m`, `0 ≤ x < m`, `y > 0`, up to 4096 bits, a thread per item | MontExp |
+| `probablyPrimeBatch` | Miller-Rabin rounds of the filter survivors, a thread per (candidate, base); filters and Lucas on the CPU | MillerRabin |
+| `modInverseBatch` | Product tree under a common odd modulus kept on the device; one inversion on the CPU; non-units isolated by gcd | MontMul |
+
+Outputs are staged until the device work succeeds; ineligible items and
+any device error use the CPU with inputs intact. A session (context,
+modules, buffers) is created once per call or batch, or held by the test
+binary with `GGC_CUDA_WARM=1`. The modular routes are for public data and
+make no constant-time claim.
 
 ## Fork policy decisions
 
@@ -109,11 +215,12 @@ These tests fail in this fork and have not been weakened:
   `[C embed runtime/cgo]`, even with the backend disabled, because that test
   scans imports without selecting build tags. The tagged backend
   deliberately departs from upstream's dependency policy for `math/big`.
-* `go test internal/copyright` reports `math/big/_gen/kernels/add256.go`,
-  whose bytes are fixed by the recognizer, and
-  `math/big/nat_cuda_linux_amd64.go`, which carries the hellojensen
-  attribution (`src/math/big/LICENSE.hellojensen`) instead of a Go Authors
-  header.
+* `go test internal/copyright` reports the six kernel sources in
+  `math/big/_gen/kernels` (`add256.go`, `mulcols.go`, `carry.go`,
+  `montmul.go`, `montexp.go`, `millerrabin.go`), whose bytes are fixed by
+  the recognizer, and `math/big/nat_cuda_linux_amd64.go`, which carries the
+  hellojensen attribution (`src/math/big/LICENSE.hellojensen`) instead of a
+  Go Authors header.
 
 `all.bash` is therefore not green. Release archives built by `cmd/distpack`
 keep only the standard tools, so they do not contain `gompile-verified`.
