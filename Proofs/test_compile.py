@@ -44,6 +44,48 @@ def main():
             assert diagnostic in r.stderr, (label, r.stderr)
         passed += 1
 
+    def check_user(source):
+        # Use identifier spellings that would be problematic PTX symbols.
+        name = "Ret"
+        text = (b"package kernels\n\n"
+                b"func Ret(tx, ty uint32, L0, add []uint32, n uint32) {\n"
+                b"\tv := uint32(0)\n"
+                b"\tif tx < n {\n"
+                b"\t\tv = add[tx]\n"
+                b"\t\tv = v + 1\n"
+                b"\t\tL0[tx] = v\n"
+                b"\t}\n}\n")
+        args = [str(binary), "-func", name, str(source)]
+        outputs = []
+        for op in [b"+", b"^"]:
+            source.write_bytes(text.replace(b"v + 1", b"v " + op + b" 1"))
+            ptx = subprocess.check_output(args, timeout=5)
+            check_shape(name, ptx)
+            assert b".entry gompile_Ret(" in ptx and b".param .u64 gp0" in ptx
+            outputs.append(ptx)
+        assert outputs[0] != outputs[1]
+
+        for label, data in {
+            "wrong func": text.replace(b"func Ret", b"func Other"),
+            "wrong type": text.replace(b"v + 1", b"add + 1"),
+            "unsupported expression": text.replace(b"v + 1", b"v + n + 1"),
+            "malformed UTF-8": text + b"\xff",
+            "noncanonical bytes": text.replace(b"package kernels", b"package  kernels"),
+        }.items():
+            source.write_bytes(data)
+            check(label, b"", *args[1:], diagnostic=b"Ret:")
+
+        # PTX 7.1 allows 4352 bytes of entry parameters. tx and ty are
+        # computed from special registers, not passed as parameters.
+        bufs = ", ".join(f"b{i}" for i in range(543))
+        for scalars, fits in [("x, y", True), ("x, y, z", False)]:
+            source.write_text(f"package kernels\n\nfunc {name}(tx, ty uint32, "
+                              f"{bufs} []uint32, {scalars} uint32) {{\n}}\n")
+            if fits:
+                check_shape(name, subprocess.check_output(args, timeout=5))
+            else:
+                check("PTX parameter overflow", b"", *args[1:], diagnostic=b"4352 bytes")
+
     with TemporaryDirectory() as directory:
         source = Path(directory) / "add.go"
         for n in range(1, 33):
@@ -96,15 +138,16 @@ def main():
         check("Add by name", expected_ptx(8), "-func", "Add", str(source))
         check("Add source as a kernel", b"", "-func", "MulCols", str(source),
               diagnostic=b"not a canonical Go source for kernel MulCols")
-        check("unknown kernel", b"", "-func", "Other", str(source),
-              diagnostic=b"gompile-verified: unknown kernel Other")
-        check("lower-case kernel name", b"", "-func", "mulcols", str(source),
-              diagnostic=b"gompile-verified: unknown kernel mulcols")
+        check("wrong user kernel source", b"", "-func", "Other", str(source),
+              diagnostic=b"Other:")
+        check("registered names are case sensitive", b"", "-func", "mulcols", str(source),
+              diagnostic=b"mulcols:")
         check("unknown canonical kernel", b"", "-canonical", "Add",
               diagnostic=b"gompile-verified: unknown kernel Add")
         check("kernel name without source", b"", "-func", "MulCols", diagnostic=b"usage:")
         check("-width with a kernel name", b"", "-func", "MulCols", "-width", str(source),
               diagnostic=b"usage:")
+        check_user(source)
         source.unlink()
         check("missing kernel source", b"", "-func", "MulCols", str(source),
               diagnostic=b"gompile-verified:")

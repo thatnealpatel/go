@@ -1,7 +1,12 @@
 # Proofs: restricted Go to NVIDIA PTX
 
-`cmd/gompile` compiles two kinds of Go kernel, each recognized by its exact
-bytes in `src/math/big/_gen/kernels`:
+`go tool gompile -func NAME -o file.ptx file.go` compiles an explicitly
+selected per-thread function to PTX. A new function in the canonical
+`uint32` subset needs no registry entry or per-function Lean code. See
+`go doc cmd/gompile` for a complete source example and launch contract.
+The tool does not automatically parallelize Go loops.
+
+The following `math/big` kernels still require their exact registered sources:
 
 * `Add`: an unrolled chain of `math/bits.Add32` on 1–32 little-endian
   `uint32` limbs (`add256.go`), compiled to a one-thread kernel.
@@ -19,8 +24,8 @@ hardware acceptance (`src/math/big/_gen/test-rtx.bash`) has passed on one
 GPU, an NVIDIA GeForce RTX 3060 Ti: every route published device-computed
 results, with cold and with warm sessions, so the driver accepted all six
 PTX files. `montpow.ptx` (see [MontPow](#montpow-a-prototype)) is not one
-of them: no GPU driver has loaded it. `ptxas` was not run, and no GPU
-timing has been recorded here.
+of them: No GPU driver has loaded it. Separately, `ptxas` 12.9 assembled
+all seven checked-in PTX files for `sm_86`; assembly is not a hardware run.
 The four-word
 `nat.add` route is the integration control and is on in a tagged build. The
 other routes (see [Experimental routes](#experimental-routes)) are off by
@@ -39,6 +44,7 @@ generated build directory.
 | `Proofs/PtxProof/Amd64.lean` | Host-word arithmetic endpoint |
 | `Proofs/Kern/{Source,Sem,Ptx,Lower,Render}.lean` | Three-address subset: typed syntax and Go renderer, source semantics with bounds faults, PTX machine, lowering, PTX renderer |
 | `Proofs/Kern/{Preserve,Launch,Parallel,Logic,Compile}.lean` | Single-thread preservation, launch non-interference, footprint Hoare rules, byte compiler and registry |
+| `Proofs/Kern/{UserParse,UserCompile}.lean` | Reader and checked byte compiler for unregistered functions |
 | `Proofs/Kern/Ast/`, `Proofs/Kern/astgen.py` | Syntax trees of the registered kernels, and the untrusted generator that wrote them |
 | `Proofs/Arith/Mul/`, `Proofs/Arith/Mont/` | Arithmetic of the kernels on Lean models of their bodies |
 | `Proofs/Kern/Kernels/` | End-to-end theorems for MulCols, Carry, MontMul and MontExp: syntax tree to every interleaving of the generated PTX |
@@ -55,6 +61,8 @@ With a built toolchain in `bin/`, Python 3, and
 Proofs/verify.bash               # core proofs, axiom audit, exact artifacts
 python3 Proofs/TensorLean/verify.py   # pinned upstream closure and endpoints
 src/math/big/_gen/test-sim.bash  # opt-in, simulated driver, needs a C compiler
+src/math/big/_gen/test-gompile.bash sim # compile and run two versions of an unregistered transpose
+src/math/big/_gen/test-gompile.bash hardware # same check, rejects the simulated driver
 src/math/big/_gen/test-rtx.bash  # opt-in, needs an NVIDIA driver and device 0
 src/math/big/_gen/bench-rtx.bash # opt-in, paired benchmarks on that device
 ```
@@ -98,15 +106,15 @@ The Add kernel ABI is PTX 7.1, `sm_86`, entry `add_limbs`, grid and block
 both `(1,1,1)`, three u64 device pointers in order `x[N]`, `y[N]`, `z[N+1]`,
 each pointing to u32 cells. `z` must not overlap either input.
 
-The other kernels have the entry name in lower case and take their buffers
-as u64 device pointers to u32 cells, then their scalars as u32, in source
+The other registered kernels have the entry name in lower case. They take
+their buffers as u64 device pointers to u32 cells, then scalars as u32, in source
 order. A thread's coordinates are `tx = %ctaid.x*%ntid.x + %tid.x` and
 `ty = %ctaid.y`. Layouts, bounds and launch contracts are in the comment at
 the top of each `src/math/big/_gen/kernels/*_test.go`.
 
 ## What is formally verified?
 
-`PtxProof.compileGo_sound` is about the function the command actually runs:
+`PtxProof.compileGo_sound` is about the compiler for `Add`:
 for **every successful compilation**, the input is the rendering of a typed
 Go-subset program, and the output is the rendering of its lowered PTX. For
 every valid initial state, that PTX halts and writes the same limbs and
@@ -150,10 +158,19 @@ a cell that another reads or writes, then every interleaving of the PTX
 threads terminates and all complete interleavings end in the same memory:
 each thread's result on its footprint, and the initial memory elsewhere.
 `Kern.compileKern_sound` and `compileKern_complete` tie this to the bytes:
-`gompile-verified -func NAME` succeeds exactly on the canonical Go
-rendering of the registered kernel `NAME` and prints the rendering of its
-lowering. `Kern.VecAdd.launch` is a worked example carried through all
+For a registered name, `gompile-verified -func NAME` succeeds exactly on
+the canonical Go rendering of `NAME` and prints its rendered lowering. `Kern.VecAdd.launch` is a worked example carried through all
 three steps.
+
+For an unregistered name, `Kern.User.compile_sound` connects the actual
+input bytes, a well-formed syntax tree with that name, and the emitted PTX
+bytes to the same single-thread preservation theorem. The reader cannot
+silently drop a statement: Re-rendering the tree must reproduce the entire
+input. This is a theorem about the modeled Go and PTX semantics, not a
+proof that a separate implementation of Go parses or executes the source
+identically. It does not establish that a new program's accesses are in
+bounds or that its threads are independent. As for the registered kernels,
+those are hypotheses for a launch, not consequences of compiling.
 
 **Arithmetic.** `Proofs/Arith` models the body of each kernel below
 statement by statement as a Lean function on `BitVec 32` and `BitVec 64`

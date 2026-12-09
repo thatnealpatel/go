@@ -24,7 +24,7 @@ func main() {
 func run(backend string, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("gompile", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	fn := flags.String("func", "", "Go kernel name (Add, MulCols, Carry, MontMul, MontExp, MillerRabin, MontPow)")
+	fn := flags.String("func", "", "Go kernel function name")
 	output := flags.String("o", "", "output PTX path")
 	width := flags.Bool("width", false, "print the validated limb count of Add instead of writing PTX")
 	flags.Usage = func() {
@@ -37,7 +37,7 @@ func run(backend string, args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if (*fn != "Add" && !threadKernel(*fn)) || flags.NArg() != 1 || (*width && (*output != "" || *fn != "Add")) || (!*width && *output == "") {
+	if *fn == "" || flags.NArg() != 1 || (*width && (*output != "" || *fn != "Add")) || (!*width && *output == "") {
 		flags.Usage()
 		return 2
 	}
@@ -61,16 +61,6 @@ func run(backend string, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
-}
-
-// threadKernel reports whether name is one of the per-thread kernels,
-// which the backend compiles by name.
-func threadKernel(name string) bool {
-	switch name {
-	case "MulCols", "Carry", "MontMul", "MontExp", "MillerRabin", "MontPow":
-		return true
-	}
-	return false
 }
 
 // publish runs cmd with its standard output directed to a temporary

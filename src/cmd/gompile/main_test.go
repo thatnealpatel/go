@@ -127,7 +127,7 @@ func TestKernelOutput(t *testing.T) {
 	src := filepath.Join(dir, "in.go")
 	output := filepath.Join(dir, "out.ptx")
 	writeFile(t, src, "ok")
-	for _, name := range []string{"MulCols", "Carry", "MontMul", "MontExp", "MillerRabin", "MontPow"} {
+	for _, name := range []string{"MulCols", "Carry", "MontMul", "MontExp", "MillerRabin", "MontPow", "Transpose"} {
 		writeFile(t, output, "previous")
 		var stdout, stderr bytes.Buffer
 		if code := run(backend, []string{"-func", name, "-o", output, src}, &stdout, &stderr); code != 0 || stdout.Len() != 0 || stderr.Len() != 0 {
@@ -183,8 +183,6 @@ func TestMissingBackendPreservesOutput(t *testing.T) {
 func TestInvalidArguments(t *testing.T) {
 	for _, args := range [][]string{
 		{"-o", "out", "in.go"},
-		{"-func", "Other", "-o", "out", "in.go"},
-		{"-func", "mulcols", "-o", "out", "in.go"},
 		{"-func", "MulCols", "in.go"},
 		{"-func", "MulCols", "-width", "in.go"},
 		{"-func", "MulCols", "-o", "out", "-width", "in.go"},

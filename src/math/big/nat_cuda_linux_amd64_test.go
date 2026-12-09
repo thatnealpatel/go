@@ -172,6 +172,11 @@ func cudaDeviceName() (string, error) {
 // cannot pass for hardware acceptance.
 func TestCUDADevice(t *testing.T) {
 	requireCUDA(t)
+	checkCUDADevice(t)
+}
+
+func checkCUDADevice(t *testing.T) {
+	t.Helper()
 	name, err := cudaDeviceName()
 	if err != nil {
 		t.Fatal(err)

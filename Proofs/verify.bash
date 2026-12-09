@@ -21,7 +21,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 lake build
-lake build Proofs.PtxProof.Amd64
+lake build Proofs.PtxProof.Amd64 Proofs.Kern.UserParseTest
 python3 -B Proofs/test_checkptx.py
 python3 -B Proofs/test_compile.py
 
@@ -41,6 +41,7 @@ import Proofs.PtxProof.Amd64
 #print axioms Kern.Kernel.launch_confluent
 #print axioms Kern.Kernel.launch_sequential
 #print axioms Kern.compileKern_sound
+#print axioms Kern.User.compile_sound
 #print axioms Kern.compileKern_complete
 #print axioms Kern.checked_kern_pair
 #print axioms Kern.VecAdd.launch
@@ -78,6 +79,7 @@ theorems=(
 	Kern.Kernel.launch_confluent
 	Kern.Kernel.launch_sequential
 	Kern.compileKern_sound
+	Kern.User.compile_sound
 	Kern.compileKern_complete
 	Kern.checked_kern_pair
 	Kern.VecAdd.launch

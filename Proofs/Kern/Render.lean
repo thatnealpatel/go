@@ -107,17 +107,24 @@ def Kernel.regDecls (k : Kernel) : List String :=
    s!".reg .u32 {list .w32 ((List.range k.n32).map .var ++ [.tmp])};",
    s!".reg .pred {predText 0};"]
 
-def Kernel.paramDecls (k : Kernel) : List String :=
-  let decls := k.bufs.map (s!".param .u64 {·}") ++ k.scalars.map (s!".param .u32 {·}")
+private def Kernel.paramDecls (k : Kernel) (param : Nat → String) : List String :=
+  let decls := (List.range k.bufs.length).map (fun i => s!".param .u64 {param i}") ++
+    (List.range k.scalars.length).map (fun i => s!".param .u32 {param (k.bufs.length + i)}")
   match decls.reverse with
   | [] => []
   | last :: init => (init.reverse.map (· ++ ",")) ++ [last]
 
 /-- The PTX module of a kernel. PTX ISA 7.1 is the minimum for `sm_86`. -/
-def Kernel.ptx (k : Kernel) : String :=
+private def Kernel.renderPtx (k : Kernel) (entry : String) (param : Nat → String) : String :=
   "\n".intercalate (
-    [".version 7.1", ".target sm_86", ".address_size 64", s!".visible .entry {k.entryName}("] ++
-    k.paramDecls ++ [")", "{"] ++ k.regDecls ++
-    (lowerKernel k).map (Instr.text (k.paramNames.getD · "_")) ++ ["}", ""])
+    [".version 7.1", ".target sm_86", ".address_size 64", s!".visible .entry {entry}("] ++
+    k.paramDecls param ++ [")", "{"] ++ k.regDecls ++
+    (lowerKernel k).map (Instr.text param) ++ ["}", ""])
+
+/-- Preserve the published names of the registered kernels and their parameters. -/
+def Kernel.ptx (k : Kernel) : String := k.renderPtx k.entryName (k.paramNames.getD · "_")
+
+/-- Separate user identifiers from PTX keywords, labels, and parameter names. The entry prefix is followed by the ASCII Go identifier. -/
+def Kernel.userPtx (k : Kernel) : String := k.renderPtx ("gompile_" ++ k.name) (fun i => s!"gp{i}")
 
 end Kern
